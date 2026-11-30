@@ -141,6 +141,13 @@ pub struct Sheet {
     /// Page borders (Multiple) and cut marks (Poster), in sheet space: rectangles and lines.
     pub borders: Vec<[f64; 4]>,
     pub lines: Vec<[f64; 4]>,
+    /// Printer's marks (crop, fold, registration), in sheet space, stroked in registration
+    /// colour so they print on every plate: lines `[x0, y0, x1, y1]`.
+    pub reg_lines: Vec<[f64; 4]>,
+    /// The weight of [`Sheet::reg_lines`] in points; 0 (the default) is 0.25 pt.
+    pub reg_weight: f64,
+    /// The sheet's `/TrimBox`, in sheet space, when it has one (a press sheet's finished area).
+    pub trim: Option<[f64; 4]>,
 }
 
 fn oriented(paper: (f64, f64), o: Orientation, landscape_wanted: bool) -> (f64, f64) {

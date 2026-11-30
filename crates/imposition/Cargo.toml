@@ -1,0 +1,16 @@
+[package]
+name = "pdfcraft-imposition"
+description = "Prepress imposition: booklets (saddle stitch and perfect-bound signatures), n-up and step & repeat on press sheets, with bleed, gutters, creep and crop and fold marks"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+pdfcraft-content = { workspace = true }
+pdfcraft-cos = { workspace = true }
+pdfcraft-model = { workspace = true }
+pdfcraft-print = { workspace = true }
+thiserror = { workspace = true }

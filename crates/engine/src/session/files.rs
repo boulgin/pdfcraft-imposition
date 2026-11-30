@@ -295,6 +295,29 @@ impl Session {
             };
             return pdfcraft_print::impose(&pictures, &remapped).map_err(|e| EditError::Print(e.to_string()));
         }
+        let mut cos = self.printable_copy(id)?;
+        let marked;
+        let mut settings = settings;
+        if let Some(marks) = marks {
+            // Form fields only prints no page content, so the page content goes before the
+            // marks are added, and the marks then print as the page content does.
+            if settings.content == print::Content::FormFieldsOnly {
+                pdfcraft_print::keep_printed(&mut cos, print::Content::FormFieldsOnly);
+                marked = print::Settings { content: print::Content::Document, ..settings.clone() };
+                settings = &marked;
+            }
+            let mut pages = settings.pages.clone();
+            pages.sort_unstable();
+            pages.dedup();
+            pdfcraft_edit::add_printer_marks(&mut cos, &pages, marks, true)?;
+        }
+        pdfcraft_print::impose(&cos, settings).map_err(|e| EditError::Print(e.to_string()))
+    }
+
+    /// The copy of document `id` that prints: comments and fields as the page shows them,
+    /// layers and signature states as on screen. Never saved.
+    fn printable_copy(&self, id: DocId) -> Result<pdfcraft_cos::Document, EditError> {
+        let doc = self.get(id).ok_or(EditError::NoDocument)?;
         let mut cos = match doc.editor.as_ref() {
             Some(e) => e.cos.clone(),
             None => {
@@ -323,22 +346,28 @@ impl Session {
         if doc.signatures.iter().any(|s| s.verdict_shown) {
             let _ = pdfcraft_sign::show_status_layers(&mut cos, &mut doc.signatures.to_vec(), &doc.captions);
         }
-        let marked;
-        let mut settings = settings;
-        if let Some(marks) = marks {
-            // Form fields only prints no page content, so the page content goes before the
-            // marks are added, and the marks then print as the page content does.
-            if settings.content == print::Content::FormFieldsOnly {
-                pdfcraft_print::keep_printed(&mut cos, print::Content::FormFieldsOnly);
-                marked = print::Settings { content: print::Content::Document, ..settings.clone() };
-                settings = &marked;
-            }
-            let mut pages = settings.pages.clone();
-            pages.sort_unstable();
-            pages.dedup();
-            pdfcraft_edit::add_printer_marks(&mut cos, &pages, marks, true)?;
+        Ok(cos)
+    }
+
+    /// Prepress imposition of document `id` (see `pdfcraft-imposition`): its pages placed by
+    /// their trim boxes on press sheets, as vectors, and the sheets written as a new PDF. Needs
+    /// the print permission; a document that allows only low-resolution printing is refused, as
+    /// imposition places the pages as they are.
+    pub fn impose_pdf(
+        &self,
+        id: DocId,
+        common: &pdfcraft_imposition::Common,
+        job: &pdfcraft_imposition::Job,
+    ) -> Result<(Vec<u8>, pdfcraft_imposition::Report), EditError> {
+        let doc = self.get(id).ok_or(EditError::NoDocument)?;
+        if !doc.allows_printing() {
+            return Err(EditError::NotPermitted("printing"));
         }
-        pdfcraft_print::impose(&cos, settings).map_err(|e| EditError::Print(e.to_string()))
+        if doc.permissions().is_some_and(|p| !p.print_high_quality()) {
+            return Err(EditError::Print("this document allows only low-resolution printing, so its pages can't be imposed as they are".into()));
+        }
+        let cos = self.printable_copy(id)?;
+        pdfcraft_imposition::impose(&cos, common, job).map_err(|e| EditError::Print(e.to_string()))
     }
 
     /// For each page, whether its text mostly runs bottom-to-top ([`pdfcraft_print::text_reads_up`]);

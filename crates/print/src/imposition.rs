@@ -403,6 +403,37 @@ pub fn impose(src: &Document, settings: &Settings) -> Result<Vec<u8>, PrintError
     let pages = source_pages(src);
     let sizes: Vec<(f64, f64)> = pages.iter().map(|p| p.display_size(src)).collect();
     let sheets = layout(&sizes, settings)?;
+    write_pages(src, &pages, &sheets, settings.content)
+}
+
+/// Write `sheets`, laid out by any means (the Print dialog's [`layout`], or a prepress
+/// imposition), as a new print-ready PDF of `src`'s pages drawn under `content`. Placements
+/// name 0-based pages of `src`; one naming a page `src` doesn't have is refused. Encryption is
+/// not carried over, as with [`impose`]: callers check the print permission first.
+pub fn write_sheets(src: &Document, sheets: &[Sheet], content: Content) -> Result<Vec<u8>, PrintError> {
+    let pages = source_pages(src);
+    if sheets.iter().flat_map(|s| &s.placed).any(|p| p.page >= pages.len()) {
+        return Err(PrintError::Invalid("a sheet places a page the document doesn't have".into()));
+    }
+    if sheets.is_empty() {
+        return Err(PrintError::NoPages);
+    }
+    write_pages(src, &pages, sheets, content)
+}
+
+/// `[/Separation /All /DeviceCMYK <tint>]`: registration colour, on every plate.
+fn registration() -> Object {
+    let reals = |v: &[f64]| Object::Array(v.iter().map(|x| Object::Real(*x)).collect());
+    let mut tint = Dict::new();
+    tint.set(b"FunctionType".to_vec(), Object::Int(2));
+    tint.set(b"Domain".to_vec(), reals(&[0.0, 1.0]));
+    tint.set(b"C0".to_vec(), reals(&[0.0; 4]));
+    tint.set(b"C1".to_vec(), reals(&[1.0; 4]));
+    tint.set(b"N".to_vec(), Object::Int(1));
+    Object::Array(vec![Object::name("Separation"), Object::name("All"), Object::name("DeviceCMYK"), Object::Dict(tint)])
+}
+
+fn write_pages(src: &Document, pages: &[pdfcraft_model::Page], sheets: &[Sheet], content: Content) -> Result<Vec<u8>, PrintError> {
     let mut doc = src.clone();
     // One form per source page used (a page may appear on several sheets: posters).
     let mut forms: std::collections::HashMap<usize, ObjRef> = std::collections::HashMap::new();
@@ -410,14 +441,14 @@ pub fn impose(src: &Document, settings: &Settings) -> Result<Vec<u8>, PrintError
     let views: Vec<[f64; 6]> = pages.iter().map(|p| p.view_matrix(src)).collect();
     let pages_root = doc.add(Object::Null);
     let mut kids = Vec::new();
-    for sheet in &sheets {
+    for sheet in sheets {
         let mut c = String::new();
         let mut xo = Dict::new();
         for (i, pl) in sheet.placed.iter().enumerate() {
             let form = match forms.get(&pl.page) {
                 Some(f) => *f,
                 None => {
-                    let f = page_form(&mut doc, &pages, pl.page, settings.content, &mut promoted)?;
+                    let f = page_form(&mut doc, pages, pl.page, content, &mut promoted)?;
                     forms.insert(pl.page, f);
                     f
                 }
@@ -459,13 +490,27 @@ pub fn impose(src: &Document, settings: &Settings) -> Result<Vec<u8>, PrintError
             }
             c.push_str("Q\n");
         }
-        let contents = doc.add(Object::Stream(Stream::flate(Dict::new(), c.as_bytes())));
         let mut res = Dict::new();
+        if !sheet.reg_lines.is_empty() {
+            let weight = if sheet.reg_weight.is_finite() && sheet.reg_weight > 0.0 { sheet.reg_weight } else { 0.25 };
+            c.push_str(&format!("q /PCReg CS 1 SCN {} w 0 J [] 0 d\n", n(weight)));
+            for l in &sheet.reg_lines {
+                c.push_str(&format!("{} {} m {} {} l S\n", n(l[0]), n(l[1]), n(l[2]), n(l[3])));
+            }
+            c.push_str("Q\n");
+            let mut cs = Dict::new();
+            cs.set(b"PCReg".to_vec(), registration());
+            res.set(b"ColorSpace".to_vec(), Object::Dict(cs));
+        }
+        let contents = doc.add(Object::Stream(Stream::flate(Dict::new(), c.as_bytes())));
         res.set(b"XObject".to_vec(), Object::Dict(xo));
         let mut p = Dict::new();
         p.set(b"Type".to_vec(), Object::name("Page"));
         p.set(b"Parent".to_vec(), Object::Ref(pages_root));
         p.set(b"MediaBox".to_vec(), Object::Array([0.0, 0.0, sheet.size.0, sheet.size.1].iter().map(|v| Object::Real(*v)).collect()));
+        if let Some(t) = sheet.trim {
+            p.set(b"TrimBox".to_vec(), Object::Array(t.iter().map(|v| Object::Real(*v)).collect()));
+        }
         p.set(b"Resources".to_vec(), Object::Dict(res));
         p.set(b"Contents".to_vec(), Object::Ref(contents));
         kids.push(Object::Ref(doc.add(Object::Dict(p))));

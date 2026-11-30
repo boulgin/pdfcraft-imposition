@@ -1,12 +1,25 @@
-<p align="center">
-  <a href="https://getartcraft.com/">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/brand/artcraft-logo-white.svg">
-      <img alt="ArtCraft" src="docs/brand/artcraft-logo.svg" width="200">
-    </picture>
-  </a>
-</p>
+# PdfCraft Imposition
 
+> **Форк [PdfCraft](https://github.com/storytold/pdfcraft)** (ArtCraft team) с расширенным модулем
+> **спуска полос (imposition)** для допечатной подготовки. Не является продуктом ArtCraft.
+> *A fork of PdfCraft extended with prepress imposition; not an ArtCraft product.*
+
+**Что добавлено в форке** — крейт [`crates/imposition`](crates/imposition) и инструменты CLI/MCP:
+
+| Функция | Инструмент | Что умеет |
+|---|---|---|
+| Create booklet | `doc_impose_booklet` | Скрепка (вложенная тетрадь) и КБС (тетради по N листов), левый/правый переплёт, компенсация «выползания» (creep), отступ на корешок |
+| N-up pages | `doc_impose_nup` | Сетка cols × rows, 5 порядков, включая cut & stack, отступы между ячейками, поворот |
+| Step & repeat | `doc_impose_step_repeat` | Мультипликация одной полосы на весь лист (визитки, этикетки), авто-подбор количества, лицо/оборот work & turn / work & tumble |
+
+Общее для всех раскладок: позиционирование по **TrimBox**, вылеты (bleed) до BleedBox, но не дальше
+половины промежутка до соседа и не через сгиб; метки реза и фальцовки цветом регистрации
+(`/Separation /All`, печатаются на всех формах); печатные листы SRA/A/B/RA/US или любой размер;
+поля под захват; масштаб 100 % / % / «вписать». Полосы ставятся векторными формами, без растрирования.
+
+Подробно: [docs/imposition.md](docs/imposition.md). Ниже — оригинальное описание PdfCraft.
+
+---
 
 <p align="center">
   <img src="assets/app-icon/hicolor/256x256/apps/ai.storyteller.pdfcraft.png" width="128" height="128" alt="PdfCraft icon: an engraved lion on a red tile">

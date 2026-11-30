@@ -5,22 +5,17 @@ use craft::ui::patterns::form_dialogs::{AboutImage, AboutInfo, AboutLink, AboutT
 
 use crate::PdfCraftApp;
 
-/// The ArtCraft mark, unmodified (AGENTS.md §1.2); the framework draws it through its SVG picture.
-const MARK: &[u8] = include_bytes!("../../../../docs/brand/artcraft-mark.svg");
-/// The ArtCraft wordmark for a light theme.
-const LOGO: &[u8] = include_bytes!("../../../../docs/brand/artcraft-logo.svg");
-/// The ArtCraft wordmark for a dark theme, which the light one would not read on.
-const LOGO_WHITE: &[u8] = include_bytes!("../../../../docs/brand/artcraft-logo-white.svg");
+/// The fork's own mark (see `brand.rs`); the ArtCraft marks are not used in modified versions.
+const MARK: &[u8] = crate::brand::MARK;
 
-/// What the About tab shows: PdfCraft's name, blurb and version, the ArtCraft brand, and the community links.
+/// What the About tab shows: PdfCraft's name, blurb and version, the fork's mark, and the community links.
 fn info() -> AboutInfo {
     let info = AboutInfo::new(
-        "PdfCraft",
+        "PdfCraft Imposition",
         tl!("A clean-room, open-source PDF application written in Rust. MIT OR Apache-2.0."),
         pdfcraft_engine::build_info::version(),
     )
-    .mark(AboutImage::svg("ArtCraft", MARK))
-    .part_of(AboutImage::svg("ArtCraft", LOGO).dark(LOGO_WHITE))
+    .mark(AboutImage::svg("PdfCraft Imposition", MARK))
     .built_with("Rendering: hayro (bootstrap) · UI: egui · Icons: Lucide (ISC) · Fonts: Inter, JetBrains Mono, Dancing Script (OFL)");
     info.links(pdfcraft_engine::links::LINKS.iter().enumerate().map(|(i, l)| {
         let label = if i == 0 { tl!("Join our Discord") } else { tl!(l.label) };

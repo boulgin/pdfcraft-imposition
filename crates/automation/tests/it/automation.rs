@@ -6637,6 +6637,41 @@ fn printing_through_tools() {
     assert!(matches!(a.call("doc_print", &json!({ "doc": doc, "pages": "99", "path": "x.pdf" })), Err(ToolError::InvalidArgs(_))));
 }
 
+/// Prepress imposition: a saddle booklet pads to whole sheets, n-up and step & repeat lay out
+/// on the press sheet asked for, and bad settings are refused before anything is written.
+#[test]
+fn imposition_through_tools() {
+    let dir = workdir("impose");
+    std::fs::write(dir.join("six.pdf"), fixture(6)).unwrap();
+    let mut a = auto(&dir);
+    let doc = ok(&mut a, "doc_open", json!({ "path": "six.pdf" }))["doc"].as_u64().unwrap();
+    let r = ok(&mut a, "doc_impose_booklet", json!({ "doc": doc, "path": "booklet.pdf", "sheet": "A4", "margin": 0, "bleed": 0 }));
+    // Six pages pad to eight: two sheets, both sides.
+    assert_eq!((r["sheets"].as_u64(), r["blank"].as_u64()), (Some(4), Some(2)));
+    let booklet = ok(&mut a, "doc_open", json!({ "path": "booklet.pdf" }))["doc"].as_u64().unwrap();
+    assert_eq!(ok(&mut a, "doc_info", json!({ "doc": booklet }))["document"]["pages"].as_u64(), Some(4));
+
+    let r = ok(&mut a, "doc_impose_nup", json!({ "doc": doc, "path": "nup.pdf", "cols": 2, "rows": 2, "order": "cut-stack", "gap": [5] }));
+    assert_eq!(r["sheets"].as_u64(), Some(2));
+    let small = ok(&mut a, "doc_impose_step_repeat", json!({ "doc": doc, "pages": "1-2", "path": "s.pdf", "sheet": "SRA4", "duplex": "turn" }));
+    let large = ok(&mut a, "doc_impose_step_repeat", json!({ "doc": doc, "pages": "1-2", "path": "l.pdf", "sheet": "SRA2", "duplex": "turn" }));
+    assert_eq!(small["sheets"].as_u64(), Some(2), "a front and its back");
+    assert!(large["per_side"].as_u64() > small["per_side"].as_u64(), "a larger sheet holds more");
+
+    let refused = [
+        ("doc_impose_booklet", json!({ "doc": doc, "path": "x.pdf", "sheet": "A6" })),
+        ("doc_impose_booklet", json!({ "doc": doc, "path": "x.pdf", "creep": -1 })),
+        ("doc_impose_nup", json!({ "doc": doc, "path": "x.pdf", "cols": 0 })),
+        ("doc_impose_nup", json!({ "doc": doc, "path": "x.pdf", "sheet": "enormous" })),
+        ("doc_impose_step_repeat", json!({ "doc": doc, "path": "x.pdf", "rotate": 45 })),
+        ("doc_impose_step_repeat", json!({ "doc": doc, "path": "x.pdf", "pages": "99" })),
+    ];
+    for (tool, args) in refused {
+        assert!(a.call(tool, &args).is_err(), "{tool} {args}");
+    }
+    assert!(!dir.join("x.pdf").exists(), "a refused imposition writes nothing");
+}
+
 #[test]
 fn printer_papers_through_tools() {
     let dir = workdir("printer-papers");

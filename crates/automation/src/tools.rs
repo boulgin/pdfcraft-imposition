@@ -132,6 +132,12 @@ impl T {
 
 /// Every tool, in a stable order.
 pub fn tools() -> Vec<ToolDef> {
+    let mut all = base_tools();
+    all.extend(crate::imposition::tools());
+    all
+}
+
+fn base_tools() -> Vec<ToolDef> {
     let save_out = json!({ "type": "string", "description": "File to write. Omit to open the result as a new unsaved document instead." });
     let open = json!({ "type": "boolean", "description": "Also open the result as a new document (default: only when out is omitted)." });
     vec![

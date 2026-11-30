@@ -10465,3 +10465,15 @@ commands = []
 tools = []
 evidence = []
 notes = ""
+
+[[feature]]
+id = "print.prepress-imposition"
+title = "Prepress imposition: booklets, signatures, n-up, step & repeat"
+area = "L"
+tier = "P2"
+milestone = "M10"
+status = "partial"
+commands = []
+tools = ["doc_impose_booklet", "doc_impose_nup", "doc_impose_step_repeat"]
+evidence = ["crates/imposition/src/tests.rs::saddle_booklet_puts_each_page_once_on_nested_spreads", "crates/imposition/src/tests.rs::perfect_binding_keeps_each_spread_inside_its_signature", "crates/imposition/src/tests.rs::cut_and_stack_gives_each_cell_a_run_of_consecutive_pages", "crates/imposition/src/tests.rs::a_work_and_turn_back_mirrors_its_front", "crates/automation/tests/it/automation.rs::imposition_through_tools"]
+notes = "Fork feature. Pages are placed by their trim boxes on press sheets (SRA, A, B, RA and North American sizes, or custom), with bleed up to the bleed box and half a gutter, crop and fold marks in registration colour, creep and spine gap for booklets, perfect-bound signatures, cut & stack, and work & turn / tumble backs. Headless only so far: no dialog in the app yet; no slug line, colour bars or gang-run of different pages."
