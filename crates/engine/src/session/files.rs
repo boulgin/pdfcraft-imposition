@@ -349,6 +349,18 @@ impl Session {
         Ok(cos)
     }
 
+    /// The pages of document `id` as imposition places them: displayed size, trim and bleed boxes
+    /// (see `pdfcraft-imposition`), for laying out a preview without writing anything.
+    pub fn imposition_pages(&self, id: DocId) -> Result<Vec<pdfcraft_imposition::PageGeometry>, EditError> {
+        let doc = self.get(id).ok_or(EditError::NoDocument)?;
+        if let Some(e) = doc.editor.as_ref() {
+            return Ok(pdfcraft_imposition::page_geometry(&e.cos));
+        }
+        let cos =
+            pdfcraft_cos::Document::open_with_password(doc.bytes.clone(), doc.password.as_deref()).map_err(|e| EditError::Write(e.to_string()))?;
+        Ok(pdfcraft_imposition::page_geometry(&cos))
+    }
+
     /// Prepress imposition of document `id` (see `pdfcraft-imposition`): its pages placed by
     /// their trim boxes on press sheets, as vectors, and the sheets written as a new PDF. Needs
     /// the print permission; a document that allows only low-resolution printing is refused, as

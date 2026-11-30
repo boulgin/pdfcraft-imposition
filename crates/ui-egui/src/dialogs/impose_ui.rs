@@ -1,0 +1,353 @@
+//! File ▸ Imposition… (fork feature): booklets, n-up and step & repeat on press sheets
+//! (`pdfcraft-imposition`). The dialog lays the job out on every change and draws the first sheet
+//! (and its back) under the rows; OK writes the press sheets and opens them as a new document,
+//! which Save As keeps. Lengths are millimetres.
+
+use std::sync::Arc;
+
+use craft::pages::PageRange;
+use craft::pages::ui::{PageRangeChoices, PageRangeOptions};
+use craft::ui::contract::Bind;
+use craft::ui::dialog::{DialogResult, dialog_id};
+use craft::ui::patterns::form_dialogs::{DialogFields, HostedParamDialog, Param, ParamDialog, ParamKind};
+use craft::ui::runtime::env::Label;
+use craft::ui::runtime::memory::SaveKey;
+use egui::{Color32, CornerRadius, Stroke, StrokeKind, pos2, vec2};
+use pdfcraft_engine::imposition::{
+    self as imp, Binding, Booklet, BookletMethod, Common, Content, Flip, Imposed, Job, Margins, Marks, NUp, Order, Orientation, PageGeometry, Rotate,
+    Scale, StepRepeat,
+};
+
+use crate::PdfCraftApp;
+use crate::i18n::fmt;
+use crate::workflows::files::strip_pdf;
+
+/// The dialog's key, the command's id.
+const KEY: &str = "prepress.impose";
+
+/// What the dialog knows of the document it was opened on.
+#[derive(Clone)]
+struct Facts {
+    geometry: Arc<Vec<PageGeometry>>,
+    current: usize,
+}
+
+fn options(list: &[(&str, &'static str)]) -> Vec<(String, Label)> {
+    list.iter().map(|(id, label)| ((*id).to_string(), Label::from(tl!(*label)))).collect()
+}
+
+fn choice(key: &str, label: &'static str, list: &[(&str, &'static str)], default: &str) -> Param {
+    Param::new(key, tl!(label), ParamKind::choice(options(list), Some(default.to_string())))
+}
+
+/// A length row in millimetres.
+fn mm_row(key: &str, label: &'static str, default: f64, max: f64) -> Param {
+    Param::number(key, tl!(label), default, 0.1, 2).bounds(Some(0.0), Some(max))
+}
+
+fn count_row(key: &str, label: &'static str, min: i64, default: i64) -> Param {
+    Param::new(key, tl!(label), ParamKind::int(Some(min), Some(99), default))
+}
+
+const ROTATIONS: &[(&str, &str)] =
+    &[("none", "Upright"), ("auto", "Turn to fit more"), ("90", "90° clockwise"), ("180", "180°"), ("270", "90° counter-clockwise")];
+
+fn params(count: usize, current: usize) -> Vec<Param> {
+    let mut sheets: Vec<(&str, &'static str)> = imp::SHEETS.iter().map(|(name, ..)| (*name, *name)).collect();
+    sheets.push(("custom", "Custom size"));
+    vec![
+        choice("mode", "Layout", &[("booklet", "Booklet"), ("nup", "N-up pages"), ("step", "Step and repeat")], "booklet"),
+        // Booklet.
+        choice("method", "Binding", &[("saddle", "Saddle stitch"), ("perfect", "Perfect binding (signatures)")], "saddle")
+            .visible_when("mode", "booklet"),
+        Param::new("sig_sheets", tl!("Sheets per signature"), ParamKind::int(Some(1), Some(imp::MAX_SHEETS_PER_SIGNATURE as i64), 4))
+            .visible_when("mode", "booklet")
+            .visible_when("method", "perfect"),
+        choice("binding", "Binding edge", &[("left", "Left"), ("right", "Right")], "left").visible_when("mode", "booklet"),
+        mm_row("creep", "Creep per sheet, mm", 0.0, 3.5).visible_when("mode", "booklet"),
+        mm_row("spine_gap", "Spine gap, mm", 0.0, 50.0).visible_when("mode", "booklet"),
+        // N-up.
+        count_row("cols", "Columns", 1, 2).visible_when("mode", "nup"),
+        count_row("rows", "Rows", 1, 2).visible_when("mode", "nup"),
+        choice(
+            "order",
+            "Page order",
+            &[
+                ("rows", "Across, then down"),
+                ("rows-reversed", "Across from the right, then down"),
+                ("columns", "Down, then across"),
+                ("columns-reversed", "Down, then across from the right"),
+                ("cut-stack", "Cut and stack"),
+            ],
+            "rows",
+        )
+        .visible_when("mode", "nup"),
+        mm_row("gap", "Gutter, mm", 0.0, 100.0).visible_when("mode", "nup"),
+        choice("rotate", "Rotate pages", ROTATIONS, "none").visible_when("mode", "nup"),
+        // Step and repeat.
+        count_row("step_cols", "Columns (0 fits as many as possible)", 0, 0).visible_when("mode", "step"),
+        count_row("step_rows", "Rows (0 fits as many as possible)", 0, 0).visible_when("mode", "step"),
+        mm_row("step_gap", "Gutter, mm", 0.0, 100.0).visible_when("mode", "step"),
+        choice("step_rotate", "Rotate pages", ROTATIONS, "auto").visible_when("mode", "step"),
+        choice(
+            "duplex",
+            "Back side",
+            &[("none", "None: one sheet a page"), ("turn", "Pages in pairs, work and turn"), ("tumble", "Pages in pairs, work and tumble")],
+            "none",
+        )
+        .visible_when("mode", "step"),
+        // The press sheet.
+        Param::section(tl!("Press sheet")),
+        choice("sheet", "Sheet", &sheets, "SRA3"),
+        mm_row("sheet_w", "Width, mm", 320.0, 5080.0).visible_when("sheet", "custom"),
+        mm_row("sheet_h", "Height, mm", 450.0, 5080.0).visible_when("sheet", "custom"),
+        choice("orientation", "Orientation", &[("auto", "Best fit"), ("portrait", "Portrait"), ("landscape", "Landscape")], "auto"),
+        mm_row("margin", "Unprinted margin, mm", 5.0, 200.0),
+        // The pages.
+        Param::section(tl!("Pages and marks")),
+        choice("scale", "Size", &[("actual", "Actual size (100%)"), ("percent", "Percentage"), ("fit", "Fit to the sheet")], "actual"),
+        Param::number("percent", tl!("Percentage"), 100.0, 1.0, 1).bounds(Some(1.0), Some(1000.0)).visible_when("scale", "percent"),
+        mm_row("bleed", "Bleed, mm", 3.0, 20.0),
+        Param::new("trim", tl!("Place pages by their trim box"), ParamKind::bool(true)),
+        Param::new("crop", tl!("Crop marks"), ParamKind::bool(true)),
+        Param::new("fold", tl!("Fold marks"), ParamKind::bool(true)).visible_when("mode", "booklet"),
+        PageRangeOptions::param("range", tl!("Pages"), count, current, PageRangeChoices::FromTo),
+    ]
+}
+
+/// The job the values describe, or why there is none.
+fn plan(f: &DialogFields, facts: &Facts) -> Result<(Common, Job), String> {
+    let text = |key: &str, default: &str| f.text(key).unwrap_or(default).to_string();
+    let num = |key: &str, default: f64| f.number(key).unwrap_or(default);
+    let int = |key: &str, default: i64| f.int(key).unwrap_or(default).max(0) as usize;
+    let count = facts.geometry.len();
+    let range = PageRangeOptions::value(f, "range").unwrap_or_default();
+    let pages = range.pages(count, facts.current, &[]);
+    if pages.is_empty() {
+        return Err(tl!("No pages in the range").to_string());
+    }
+    let sheet = match text("sheet", "SRA3").as_str() {
+        "custom" => (imp::mm(num("sheet_w", 320.0)), imp::mm(num("sheet_h", 450.0))),
+        name => imp::sheet_size(name).map_err(|e| e.to_string())?,
+    };
+    let marks = Marks { crop: f.bool("crop").unwrap_or(true), fold: f.bool("fold").unwrap_or(true), ..Marks::default() };
+    let common = Common {
+        pages,
+        sheet,
+        orientation: match text("orientation", "auto").as_str() {
+            "portrait" => Orientation::Portrait,
+            "landscape" => Orientation::Landscape,
+            _ => Orientation::Auto,
+        },
+        margins: Margins::all(imp::mm(num("margin", 5.0))),
+        bleed: imp::mm(num("bleed", 3.0)),
+        scale: match text("scale", "actual").as_str() {
+            "fit" => Scale::Fit,
+            "percent" => Scale::Percent(num("percent", 100.0)),
+            _ => Scale::Actual,
+        },
+        marks,
+        use_trim_box: f.bool("trim").unwrap_or(true),
+        content: Content::Document,
+    };
+    let rotate = |key: &str, default: &str| match text(key, default).as_str() {
+        "auto" => Rotate::Auto,
+        "90" => Rotate::Clockwise(1),
+        "180" => Rotate::Clockwise(2),
+        "270" => Rotate::Clockwise(3),
+        _ => Rotate::None,
+    };
+    let job = match text("mode", "booklet").as_str() {
+        "nup" => Job::NUp(NUp {
+            cols: int("cols", 2).max(1),
+            rows: int("rows", 2).max(1),
+            order: match text("order", "rows").as_str() {
+                "rows-reversed" => Order::RowsReversed,
+                "columns" => Order::Columns,
+                "columns-reversed" => Order::ColumnsReversed,
+                "cut-stack" => Order::CutStack,
+                _ => Order::Rows,
+            },
+            gap: (imp::mm(num("gap", 0.0)), imp::mm(num("gap", 0.0))),
+            rotate: rotate("rotate", "none"),
+        }),
+        "step" => {
+            let auto = |n: usize| (n > 0).then_some(n);
+            Job::StepRepeat(StepRepeat {
+                cols: auto(int("step_cols", 0)),
+                rows: auto(int("step_rows", 0)),
+                gap: (imp::mm(num("step_gap", 0.0)), imp::mm(num("step_gap", 0.0))),
+                rotate: rotate("step_rotate", "auto"),
+                duplex: match text("duplex", "none").as_str() {
+                    "turn" => Some(Flip::Turn),
+                    "tumble" => Some(Flip::Tumble),
+                    _ => None,
+                },
+            })
+        }
+        _ => Job::Booklet(Booklet {
+            method: if text("method", "saddle") == "perfect" {
+                BookletMethod::Perfect { sheets_per_signature: int("sig_sheets", 4).max(1) }
+            } else {
+                BookletMethod::Saddle
+            },
+            binding: if text("binding", "left") == "right" { Binding::Right } else { Binding::Left },
+            creep: imp::mm(num("creep", 0.0)),
+            spine_gap: imp::mm(num("spine_gap", 0.0)),
+        }),
+    };
+    Ok((common, job))
+}
+
+/// The layout of the values, for the preview and the footer.
+fn preview(f: &DialogFields, facts: &Facts) -> Result<Imposed, String> {
+    let (common, job) = plan(f, facts)?;
+    imp::layout(&facts.geometry, &common, &job).map_err(|e| e.to_string())
+}
+
+/// One line saying what OK will make.
+fn summary(imposed: &Imposed) -> String {
+    let r = &imposed.report;
+    let size = format!("{:.0} × {:.0}", imp::to_mm(r.sheet.0), imp::to_mm(r.sheet.1));
+    let mut line = fmt(
+        tl!("{sides} sheet sides, {per} pages a side, sheet {size} mm, {scale}%"),
+        &[
+            ("sides", &imposed.sheets.len().to_string()),
+            ("per", &r.slots_per_side.to_string()),
+            ("size", &size),
+            ("scale", &format!("{:.0}", r.scale * 100.0)),
+        ],
+    );
+    if r.blank_slots > 0 {
+        line.push_str(&fmt(tl!(", {n} blank"), &[("n", &r.blank_slots.to_string())]));
+    }
+    line
+}
+
+/// Draws the first sheet side and, when there is one, the second, scaled to the dialog's width.
+fn draw_sheets(ui: &mut egui::Ui, imposed: &Imposed, geometry: &[PageGeometry]) {
+    let shown: Vec<_> = imposed.sheets.iter().take(2).collect();
+    let Some(first) = shown.first() else { return };
+    let (w, h) = (first.size.0 as f32, first.size.1 as f32);
+    let n = shown.len() as f32;
+    let gap = 16.0;
+    let width = ui.available_width().max(200.0);
+    let s = ((width - gap * (n - 1.0)) / (w * n)).min(240.0 / h);
+    let (area, _) = ui.allocate_exact_size(vec2(width, h * s + 18.0), egui::Sense::hover());
+    let p = ui.painter_at(area);
+    let x0 = area.left() + (width - (w * s * n + gap * (n - 1.0))) / 2.0;
+    for (k, sheet) in shown.iter().enumerate() {
+        let left = x0 + k as f32 * (w * s + gap);
+        let top = area.top();
+        let at = |x: f64, y: f64| pos2(left + x as f32 * s, top + (h - y as f32) * s);
+        let rect = |r: [f64; 4]| egui::Rect::from_two_pos(at(r[0], r[1]), at(r[2], r[3]));
+        p.rect_filled(rect([0.0, 0.0, sheet.size.0, sheet.size.1]), CornerRadius::ZERO, Color32::WHITE);
+        p.rect_stroke(rect([0.0, 0.0, sheet.size.0, sheet.size.1]), CornerRadius::ZERO, Stroke::new(1.0, Color32::GRAY), StrokeKind::Inside);
+        for pl in &sheet.placed {
+            let picture = rect(pl.matrix.bbox(pl.clip));
+            p.rect_filled(picture, CornerRadius::ZERO, Color32::from_rgb(214, 160, 190));
+            if let Some(g) = geometry.get(pl.page) {
+                let trim = rect(pl.matrix.bbox(g.trim));
+                p.rect_filled(trim, CornerRadius::ZERO, Color32::from_rgb(200, 222, 242));
+                p.rect_stroke(trim, CornerRadius::ZERO, Stroke::new(1.0, Color32::from_rgb(40, 90, 140)), StrokeKind::Inside);
+                let size = (trim.height().min(trim.width()) * 0.4).clamp(6.0, 22.0);
+                p.text(
+                    trim.center(),
+                    egui::Align2::CENTER_CENTER,
+                    (pl.page + 1).to_string(),
+                    egui::FontId::proportional(size),
+                    Color32::from_rgb(30, 50, 80),
+                );
+            }
+        }
+        for l in &sheet.reg_lines {
+            p.line_segment([at(l[0], l[1]), at(l[2], l[3])], Stroke::new(1.0, Color32::BLACK));
+        }
+        let caption = if k == 0 { tl!("Sheet 1, front") } else { tl!("Second side") };
+        p.text(
+            pos2(left + w * s / 2.0, top + h * s + 3.0),
+            egui::Align2::CENTER_TOP,
+            caption,
+            egui::FontId::proportional(11.0),
+            ui.visuals().weak_text_color(),
+        );
+    }
+}
+
+impl PdfCraftApp {
+    /// Opens Imposition over the active document.
+    pub(crate) fn open_impose(&mut self, ctx: &egui::Context) {
+        let Some((i, id)) = self.active_ids() else { return };
+        let geometry = match self.session.imposition_pages(id) {
+            Ok(g) if !g.is_empty() => Arc::new(g),
+            Ok(_) => return,
+            Err(e) => {
+                self.notify_fmt("Couldn't impose: {e}", &[("e", &e.to_string())]);
+                return;
+            }
+        };
+        let current = self.views[i].current();
+        let count = geometry.len();
+        let facts = Facts { geometry, current };
+        let mut dialog = HostedParamDialog::new(ctx, KEY, DialogFields::new(), move |fields| {
+            let laid = preview(fields, &facts);
+            let (note, reason) = match &laid {
+                Ok(imposed) => (summary(imposed), None),
+                Err(e) => (e.clone(), Some(e.clone())),
+            };
+            let geometry = Arc::clone(&facts.geometry);
+            let mut dialog = ParamDialog::new(KEY, tl!("Imposition"), params(count, facts.current))
+                .values(Bind::bound(fields))
+                .remember(SaveKey::new("pdfcraft.impose"))
+                .ok_label(Label::from(tl!("Impose")))
+                .ok_enabled(laid.is_ok())
+                .footer_note(note)
+                .below(move |ui: &mut egui::Ui, _: &DialogFields| {
+                    if let Ok(imposed) = &laid {
+                        draw_sheets(ui, imposed, &geometry);
+                    }
+                });
+            if let Some(reason) = reason {
+                dialog = dialog.ok_reason(Label::from(reason));
+            }
+            dialog
+        });
+        // Every document starts on all of its pages; the rest is remembered.
+        dialog.set_field("range", PageRangeOptions::field_value(&PageRange::default()));
+        crate::dialogs::host::open(self, dialog);
+    }
+
+    /// Imposes the active document when the dialog was answered with Impose, and opens the result.
+    pub(crate) fn impose_pass(&mut self, ctx: &egui::Context) {
+        let Some(answer) = self.dialogs.take_by_id::<HostedParamDialog>(dialog_id(KEY)) else { return };
+        let DialogResult::Ok(result) = answer else { return };
+        let Some((i, id)) = self.active_ids() else { return };
+        let geometry = match self.session.imposition_pages(id) {
+            Ok(g) => Arc::new(g),
+            Err(e) => {
+                self.notify_fmt("Couldn't impose: {e}", &[("e", &e.to_string())]);
+                return;
+            }
+        };
+        let facts = Facts { geometry, current: self.views[i].current() };
+        let (common, job) = match plan(&result.fields, &facts) {
+            Ok(p) => p,
+            Err(e) => {
+                self.notify_fmt("Couldn't impose: {e}", &[("e", &e)]);
+                return;
+            }
+        };
+        match self.session.impose_pdf(id, &common, &job) {
+            Ok((bytes, report)) => {
+                result.remember(ctx);
+                let stem = self.session.get(id).map(|d| strip_pdf(&d.name).to_string()).unwrap_or_default();
+                for w in &report.warnings {
+                    self.notify(w.clone());
+                }
+                let message = fmt(tl!("Imposed on {n} sheet sides"), &[("n", &report.sheets.to_string())]);
+                self.open_created(&format!("{stem} (imposed).pdf"), Arc::new(bytes), &message);
+            }
+            Err(e) => self.notify_fmt("Couldn't impose: {e}", &[("e", &e.to_string())]),
+        }
+    }
+}

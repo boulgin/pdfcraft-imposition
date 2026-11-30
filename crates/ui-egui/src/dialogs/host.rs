@@ -64,6 +64,7 @@ fn results(app: &mut PdfCraftApp, ctx: &egui::Context) {
     app.printer_marks_pass(ctx);
     app.convert_colours_pass(ctx);
     app.fix_hairlines_pass(ctx);
+    app.impose_pass(ctx);
     app.page_boxes_pass(ctx);
     app.protect_pass(ctx);
     app.pdfa_pass(ctx);
