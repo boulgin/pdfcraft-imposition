@@ -180,6 +180,27 @@ pub static TOOL_GROUPS: &[ToolGroup] = &[
         availability: Ready,
         sections: &[ToolSection { title: "Combine", items: &[item("Add files to combine", "files", "page.combine", Ready)] }],
     },
+    // Fork feature: prepress imposition (`pdfcraft-imposition`), early in the list so the
+    // All tools sidebar shows it without View more.
+    ToolGroup {
+        id: "imposition",
+        label: "Imposition",
+        icon: "book-open",
+        hue: TEAL,
+        badge: None,
+        availability: Ready,
+        sections: &[
+            ToolSection {
+                title: "Layouts",
+                items: &[
+                    item("Booklet", "book-open", "prepress.impose.booklet", Ready),
+                    item("N-up pages", "columns-2", "prepress.impose.nup", Ready),
+                    item("Step and repeat", "files", "prepress.impose.step", Ready),
+                ],
+            },
+            ToolSection { title: "Settings", items: &[item("All imposition settings", "printer", "prepress.impose", Ready)] },
+        ],
+    },
     ToolGroup {
         id: "organize",
         label: "Organize pages",
@@ -561,7 +582,7 @@ pub struct ToolCategory {
 }
 
 pub static TOOL_CATEGORIES: &[ToolCategory] = &[
-    ToolCategory { label: "Create & Edit", groups: &["create", "edit", "export", "combine", "organize", "scan", "compress"] },
+    ToolCategory { label: "Create & Edit", groups: &["create", "edit", "export", "combine", "organize", "imposition", "scan", "compress"] },
     ToolCategory { label: "Review & Compare", groups: &["comment", "stamp", "compare", "measure"] },
     ToolCategory { label: "Forms & Signatures", groups: &["fill_sign", "form", "certificate"] },
     ToolCategory { label: "Protect & Standardize", groups: &["protect", "redact", "accessibility", "standards", "print_production"] },

@@ -9,7 +9,7 @@ use craft::pages::PageRange;
 use craft::pages::ui::{PageRangeChoices, PageRangeOptions};
 use craft::ui::contract::Bind;
 use craft::ui::dialog::{DialogResult, dialog_id};
-use craft::ui::patterns::form_dialogs::{DialogFields, HostedParamDialog, Param, ParamDialog, ParamKind};
+use craft::ui::patterns::form_dialogs::{DialogFields, FieldValue, HostedParamDialog, Param, ParamDialog, ParamKind, ParamTab};
 use craft::ui::runtime::env::Label;
 use craft::ui::runtime::memory::SaveKey;
 use egui::{Color32, CornerRadius, Stroke, StrokeKind, pos2, vec2};
@@ -52,21 +52,23 @@ fn count_row(key: &str, label: &'static str, min: i64, default: i64) -> Param {
 const ROTATIONS: &[(&str, &str)] =
     &[("none", "Upright"), ("auto", "Turn to fit more"), ("90", "90° clockwise"), ("180", "180°"), ("270", "90° counter-clockwise")];
 
-fn params(count: usize, current: usize) -> Vec<Param> {
+/// The tabs. Each layout shows the same number of rows on the Layout tab, and the other rows
+/// grey out rather than hide, so the dialog keeps its size as the values change.
+fn tabs(count: usize, current: usize) -> Vec<ParamTab> {
     let mut sheets: Vec<(&str, &'static str)> = imp::SHEETS.iter().map(|(name, ..)| (*name, *name)).collect();
     sheets.push(("custom", "Custom size"));
-    vec![
+    let layout = vec![
         choice("mode", "Layout", &[("booklet", "Booklet"), ("nup", "N-up pages"), ("step", "Step and repeat")], "booklet"),
-        // Booklet.
+        // Booklet: five rows.
         choice("method", "Binding", &[("saddle", "Saddle stitch"), ("perfect", "Perfect binding (signatures)")], "saddle")
             .visible_when("mode", "booklet"),
         Param::new("sig_sheets", tl!("Sheets per signature"), ParamKind::int(Some(1), Some(imp::MAX_SHEETS_PER_SIGNATURE as i64), 4))
             .visible_when("mode", "booklet")
-            .visible_when("method", "perfect"),
+            .enabled_when("method", "perfect"),
         choice("binding", "Binding edge", &[("left", "Left"), ("right", "Right")], "left").visible_when("mode", "booklet"),
         mm_row("creep", "Creep per sheet, mm", 0.0, 3.5).visible_when("mode", "booklet"),
         mm_row("spine_gap", "Spine gap, mm", 0.0, 50.0).visible_when("mode", "booklet"),
-        // N-up.
+        // N-up: five rows.
         count_row("cols", "Columns", 1, 2).visible_when("mode", "nup"),
         count_row("rows", "Rows", 1, 2).visible_when("mode", "nup"),
         choice(
@@ -84,7 +86,7 @@ fn params(count: usize, current: usize) -> Vec<Param> {
         .visible_when("mode", "nup"),
         mm_row("gap", "Gutter, mm", 0.0, 100.0).visible_when("mode", "nup"),
         choice("rotate", "Rotate pages", ROTATIONS, "none").visible_when("mode", "nup"),
-        // Step and repeat.
+        // Step and repeat: five rows.
         count_row("step_cols", "Columns (0 fits as many as possible)", 0, 0).visible_when("mode", "step"),
         count_row("step_rows", "Rows (0 fits as many as possible)", 0, 0).visible_when("mode", "step"),
         mm_row("step_gap", "Gutter, mm", 0.0, 100.0).visible_when("mode", "step"),
@@ -96,23 +98,24 @@ fn params(count: usize, current: usize) -> Vec<Param> {
             "none",
         )
         .visible_when("mode", "step"),
-        // The press sheet.
-        Param::section(tl!("Press sheet")),
+    ];
+    let sheet = vec![
         choice("sheet", "Sheet", &sheets, "SRA3"),
-        mm_row("sheet_w", "Width, mm", 320.0, 5080.0).visible_when("sheet", "custom"),
-        mm_row("sheet_h", "Height, mm", 450.0, 5080.0).visible_when("sheet", "custom"),
+        mm_row("sheet_w", "Width, mm", 320.0, 5080.0).enabled_when("sheet", "custom"),
+        mm_row("sheet_h", "Height, mm", 450.0, 5080.0).enabled_when("sheet", "custom"),
         choice("orientation", "Orientation", &[("auto", "Best fit"), ("portrait", "Portrait"), ("landscape", "Landscape")], "auto"),
         mm_row("margin", "Unprinted margin, mm", 5.0, 200.0),
-        // The pages.
-        Param::section(tl!("Pages and marks")),
-        choice("scale", "Size", &[("actual", "Actual size (100%)"), ("percent", "Percentage"), ("fit", "Fit to the sheet")], "actual"),
-        Param::number("percent", tl!("Percentage"), 100.0, 1.0, 1).bounds(Some(1.0), Some(1000.0)).visible_when("scale", "percent"),
         mm_row("bleed", "Bleed, mm", 3.0, 20.0),
+    ];
+    let pages = vec![
+        PageRangeOptions::param("range", tl!("Pages"), count, current, PageRangeChoices::FromTo),
+        choice("scale", "Size", &[("actual", "Actual size (100%)"), ("percent", "Percentage"), ("fit", "Fit to the sheet")], "actual"),
+        Param::number("percent", tl!("Percentage"), 100.0, 1.0, 1).bounds(Some(1.0), Some(1000.0)).enabled_when("scale", "percent"),
         Param::new("trim", tl!("Place pages by their trim box"), ParamKind::bool(true)),
         Param::new("crop", tl!("Crop marks"), ParamKind::bool(true)),
-        Param::new("fold", tl!("Fold marks"), ParamKind::bool(true)).visible_when("mode", "booklet"),
-        PageRangeOptions::param("range", tl!("Pages"), count, current, PageRangeChoices::FromTo),
-    ]
+        Param::new("fold", tl!("Fold marks"), ParamKind::bool(true)).enabled_when("mode", "booklet"),
+    ];
+    vec![ParamTab::new(tl!("Layout"), layout), ParamTab::new(tl!("Press sheet"), sheet), ParamTab::new(tl!("Pages and marks"), pages)]
 }
 
 /// The job the values describe, or why there is none.
@@ -224,18 +227,37 @@ fn summary(imposed: &Imposed) -> String {
     line
 }
 
-/// Draws the first sheet side and, when there is one, the second, scaled to the dialog's width.
-fn draw_sheets(ui: &mut egui::Ui, imposed: &Imposed, geometry: &[PageGeometry]) {
+/// The preview's size in points of the screen: fixed, so the dialog keeps its size.
+const PREVIEW: egui::Vec2 = egui::vec2(440.0, 230.0);
+/// Room under the sheets for their captions and the status lines.
+const STATUS: f32 = 52.0;
+
+/// Draws the first sheet side and, when there is one, the second, in a fixed area, with what OK
+/// will make (or why it can't) under them.
+fn draw_preview(ui: &mut egui::Ui, laid: &Result<Imposed, String>, geometry: &[PageGeometry]) {
+    let (area, _) = ui.allocate_exact_size(vec2(PREVIEW.x, PREVIEW.y + STATUS), egui::Sense::hover());
+    let p = ui.painter_at(area);
+    let weak = ui.visuals().weak_text_color();
+    let status = match laid {
+        Ok(imposed) => {
+            draw_sheets(&p, egui::Rect::from_min_size(area.min, PREVIEW), imposed, geometry, weak);
+            summary(imposed)
+        }
+        Err(e) => e.clone(),
+    };
+    let ink = if laid.is_ok() { ui.visuals().text_color() } else { ui.visuals().error_fg_color };
+    let galley = p.layout(status, egui::FontId::proportional(12.0), ink, PREVIEW.x);
+    p.galley(pos2(area.left(), area.top() + PREVIEW.y + 18.0), galley, ink);
+}
+
+fn draw_sheets(p: &egui::Painter, area: egui::Rect, imposed: &Imposed, geometry: &[PageGeometry], weak: Color32) {
     let shown: Vec<_> = imposed.sheets.iter().take(2).collect();
     let Some(first) = shown.first() else { return };
     let (w, h) = (first.size.0 as f32, first.size.1 as f32);
     let n = shown.len() as f32;
     let gap = 16.0;
-    let width = ui.available_width().max(200.0);
-    let s = ((width - gap * (n - 1.0)) / (w * n)).min(240.0 / h);
-    let (area, _) = ui.allocate_exact_size(vec2(width, h * s + 18.0), egui::Sense::hover());
-    let p = ui.painter_at(area);
-    let x0 = area.left() + (width - (w * s * n + gap * (n - 1.0))) / 2.0;
+    let s = ((area.width() - gap * (n - 1.0)) / (w * n)).min(area.height() / h);
+    let x0 = area.left() + (area.width() - (w * s * n + gap * (n - 1.0))) / 2.0;
     for (k, sheet) in shown.iter().enumerate() {
         let left = x0 + k as f32 * (w * s + gap);
         let top = area.top();
@@ -264,19 +286,13 @@ fn draw_sheets(ui: &mut egui::Ui, imposed: &Imposed, geometry: &[PageGeometry]) 
             p.line_segment([at(l[0], l[1]), at(l[2], l[3])], Stroke::new(1.0, Color32::BLACK));
         }
         let caption = if k == 0 { tl!("Sheet 1, front") } else { tl!("Second side") };
-        p.text(
-            pos2(left + w * s / 2.0, top + h * s + 3.0),
-            egui::Align2::CENTER_TOP,
-            caption,
-            egui::FontId::proportional(11.0),
-            ui.visuals().weak_text_color(),
-        );
+        p.text(pos2(left + w * s / 2.0, top + h * s + 2.0), egui::Align2::CENTER_TOP, caption, egui::FontId::proportional(11.0), weak);
     }
 }
 
 impl PdfCraftApp {
-    /// Opens Imposition over the active document.
-    pub(crate) fn open_impose(&mut self, ctx: &egui::Context) {
+    /// Opens Imposition over the active document, on `mode` (booklet, nup, step) when given.
+    pub(crate) fn open_impose(&mut self, ctx: &egui::Context, mode: Option<&str>) {
         let Some((i, id)) = self.active_ids() else { return };
         let geometry = match self.session.imposition_pages(id) {
             Ok(g) if !g.is_empty() => Arc::new(g),
@@ -291,22 +307,17 @@ impl PdfCraftApp {
         let facts = Facts { geometry, current };
         let mut dialog = HostedParamDialog::new(ctx, KEY, DialogFields::new(), move |fields| {
             let laid = preview(fields, &facts);
-            let (note, reason) = match &laid {
-                Ok(imposed) => (summary(imposed), None),
-                Err(e) => (e.clone(), Some(e.clone())),
-            };
             let geometry = Arc::clone(&facts.geometry);
-            let mut dialog = ParamDialog::new(KEY, tl!("Imposition"), params(count, facts.current))
+            let reason = laid.as_ref().err().cloned();
+            let mut dialog = ParamDialog::new(KEY, tl!("Imposition"), Vec::<Param>::new())
+                .tabs(tabs(count, facts.current))
                 .values(Bind::bound(fields))
                 .remember(SaveKey::new("pdfcraft.impose"))
+                .closable(true)
                 .ok_label(Label::from(tl!("Impose")))
                 .ok_enabled(laid.is_ok())
-                .footer_note(note)
-                .below(move |ui: &mut egui::Ui, _: &DialogFields| {
-                    if let Ok(imposed) = &laid {
-                        draw_sheets(ui, imposed, &geometry);
-                    }
-                });
+                .shaped(|d| d.resizable(true))
+                .below(move |ui: &mut egui::Ui, _: &DialogFields| draw_preview(ui, &laid, &geometry));
             if let Some(reason) = reason {
                 dialog = dialog.ok_reason(Label::from(reason));
             }
@@ -314,6 +325,9 @@ impl PdfCraftApp {
         });
         // Every document starts on all of its pages; the rest is remembered.
         dialog.set_field("range", PageRangeOptions::field_value(&PageRange::default()));
+        if let Some(mode) = mode {
+            dialog.set_field("mode", FieldValue::from(mode));
+        }
         crate::dialogs::host::open(self, dialog);
     }
 
