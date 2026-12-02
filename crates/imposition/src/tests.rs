@@ -226,3 +226,22 @@ fn hostile_settings_are_refused_not_laid_out() {
     assert!(layout(&geo, &common(), &Job::Booklet(Booklet { creep: f64::INFINITY, ..Booklet::default() })).is_err());
     assert!(layout(&[], &common(), &saddle()).is_err());
 }
+
+#[test]
+fn no_room_is_kept_for_bleed_the_pages_dont_have() {
+    // Two A5 pages, without bleed and with 3 mm, as a booklet fitted to an A4 sheet with no margin.
+    let plain = PageGeometry::plain((mm(148.0), mm(210.0)));
+    let bled = PageGeometry { size: (mm(154.0), mm(216.0)), trim: [mm(3.0), mm(3.0), mm(151.0), mm(213.0)], bleed: [0.0, 0.0, mm(154.0), mm(216.0)] };
+    let c = Common {
+        sheet: sheet_size("A4").unwrap(),
+        margins: Margins::all(0.0),
+        bleed: mm(3.0),
+        marks: Marks::none(),
+        scale: Scale::Fit,
+        ..Common::default()
+    };
+    let without = layout(&[plain; 4], &c, &saddle()).unwrap();
+    let with = layout(&[bled; 4], &c, &saddle()).unwrap();
+    assert!((without.report.scale - 1.0).abs() < 1e-6, "pages without bleed fill the sheet: {}", without.report.scale);
+    assert!(with.report.scale < without.report.scale, "pages with bleed leave room for it");
+}

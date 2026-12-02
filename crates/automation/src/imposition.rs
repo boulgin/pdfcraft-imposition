@@ -58,7 +58,25 @@ fn def(name: &'static str, title: &'static str, description: &'static str, extra
 pub(crate) fn tools() -> Vec<ToolDef> {
     let gap = json!({ "type": "array", "items": { "type": "number", "minimum": 0 }, "minItems": 1, "maxItems": 2, "description": "Gutter between cells: [both] or [between columns, between rows] (default 0)." });
     let rotate = json!({ "type": ["string", "integer"], "description": "none (default), auto (a quarter turn when it fits more or larger), or 90/180/270 degrees clockwise." });
+    let len = |d: &str| json!({ "type": "number", "minimum": 0, "maximum": 50, "description": d });
     vec![
+        ToolDef {
+            name: "doc_set_bleeds",
+            title: "Set bleeds",
+            description: "Give pages a bleed area, written as their boxes so imposition and other prepress tools find it: /TrimBox stays the finished page, /BleedBox is the trim plus the bleed, and the crop and media boxes widen to show it (nothing is drawn into the new area). sides all (default), three (all but the fold: odd pages fold on the left for a left-bound book, even pages on the right; fold right swaps them), each (left, top, right, bottom), or remove (the page shows its trim again). apply all, even or odd pages. Sizes in mm unless units says otherwise. One undo step.",
+            input_schema: json!({ "type": "object", "properties": {
+                "doc": { "type": "integer", "minimum": 1 },
+                "sides": { "type": "string", "enum": ["all", "three", "each", "remove"] },
+                "size": len("Bleed on each side that gets one (default 3 mm)."),
+                "fold": { "type": "string", "enum": ["left", "right"], "description": "sides three: the binding edge (default left)." },
+                "left": len("sides each."), "top": len("sides each."), "right": len("sides each."), "bottom": len("sides each."),
+                "apply": { "type": "string", "enum": ["all", "even", "odd"] },
+                "units": { "type": "string", "enum": ["mm", "pt", "in"] },
+            }, "required": ["doc"], "additionalProperties": false }),
+            read_only: false,
+            destructive: false,
+            command: None,
+        },
         def(
             "doc_impose_booklet",
             "Impose a booklet",
@@ -149,6 +167,31 @@ fn count(a: &Args, key: &str) -> Result<Option<usize>> {
 }
 
 impl Automation {
+    /// `doc_set_bleeds`.
+    pub(crate) fn doc_set_bleeds(&mut self, a: &Args) -> Result<Value> {
+        use pdfcraft_engine::bleeds::{self, BleedSides, FoldEdge, Parity};
+        let u = unit(a)?;
+        let size = length(a, "size", u)?.unwrap_or(imp::mm(3.0));
+        let side = |k: &str| -> Result<f64> { Ok(length(a, k, u)?.unwrap_or(imp::mm(3.0))) };
+        let sides = match a.opt_str("sides")?.unwrap_or("all") {
+            "all" => BleedSides::All(size),
+            "three" => BleedSides::ExceptFold(size, if a.opt_str("fold")? == Some("right") { FoldEdge::Right } else { FoldEdge::Left }),
+            "each" => BleedSides::Each([side("left")?, side("bottom")?, side("right")?, side("top")?]),
+            "remove" => BleedSides::Remove,
+            s => return Err(bad(format!("unknown sides {s:?}"))),
+        };
+        let parity = match a.opt_str("apply")?.unwrap_or("all") {
+            "all" => Parity::All,
+            "even" => Parity::Even,
+            "odd" => Parity::Odd,
+            p => return Err(bad(format!("unknown apply {p:?}"))),
+        };
+        let frames = bleeds::frames(self.doc(a)?);
+        let pages: Vec<usize> = (0..frames.len()).collect();
+        let edit = bleeds::bleed_edit(&frames, &pages, sides, parity).map_err(bad)?;
+        self.apply(a, edit)
+    }
+
     /// The settings every imposition tool shares, for document `a.doc`.
     fn imposition_common(&mut self, a: &Args) -> Result<Common> {
         let u = unit(a)?;

@@ -28,6 +28,12 @@ impl PageGeometry {
         [0.0, 0.0, self.size.0, self.size.1]
     }
 
+    /// The most bleed the page has past its trim on any side, in points.
+    pub fn bleed_available(&self) -> f64 {
+        let (b, t) = (self.bleed, self.trim);
+        [t[0] - b[0], t[1] - b[1], b[2] - t[2], b[3] - t[3]].into_iter().fold(0.0, f64::max)
+    }
+
     pub fn trim_size(&self) -> (f64, f64) {
         (self.trim[2] - self.trim[0], self.trim[3] - self.trim[1])
     }

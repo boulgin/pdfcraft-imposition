@@ -179,6 +179,7 @@ pub const BATCH_LABELS: &[&str] = &[
     field_table::LABEL,
     "Style",
     crate::find_replace::REPLACE_ALL,
+    crate::bleeds::LABEL,
 ];
 
 impl Edit {

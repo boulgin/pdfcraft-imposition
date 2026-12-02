@@ -768,6 +768,7 @@ impl Automation {
             "content_copy" => self.content_copy(&a)?,
             "doc_print" => self.doc_print(&a)?,
             "doc_impose_booklet" | "doc_impose_nup" | "doc_impose_step_repeat" => self.doc_impose(name, &a)?,
+            "doc_set_bleeds" => self.doc_set_bleeds(&a)?,
             "doc_fix_hairlines" => self.fix_hairlines(&a)?,
             "attachment_add" => {
                 let path = self.resolve(a.str("path")?, false)?;

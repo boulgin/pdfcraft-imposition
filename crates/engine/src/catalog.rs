@@ -191,6 +191,13 @@ pub static TOOL_GROUPS: &[ToolGroup] = &[
         availability: Ready,
         sections: &[
             ToolSection {
+                title: "Prepare",
+                items: &[
+                    item("Bleeds", "square-dashed-mouse-pointer", "page.bleeds", Ready),
+                    item("Show bleed area", "square-dashed-mouse-pointer", "view.bleed", Ready),
+                ],
+            },
+            ToolSection {
                 title: "Layouts",
                 items: &[
                     item("Booklet", "book-open", "prepress.impose.booklet", Ready),

@@ -497,6 +497,8 @@ pub struct PdfCraftApp {
     recent_check: persist::recent_check::RecentCheck,
     /// Tools pinned to Home, in user-defined order.
     pub pinned_tools: Vec<String>,
+    /// View ▸ Show bleed area: shade the pages' bleed (fork feature).
+    pub show_bleed: bool,
     /// Form script messages waiting for a notice, in the order the scripts showed them, so every
     /// one is seen (#4294).
     pub script_messages: std::collections::VecDeque<pdfcraft_engine::js::Message>,

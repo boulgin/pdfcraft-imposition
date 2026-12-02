@@ -101,8 +101,9 @@ pub struct Common {
     /// `Portrait`/`Landscape` turn it so its long side is vertical/horizontal.
     pub orientation: Orientation,
     pub margins: Margins,
-    /// Bleed shown past each trim edge, in points (limited by the page's bleed box and by
-    /// half the gutter to a neighbour).
+    /// The most bleed shown past each trim edge, in points: limited by the pages' bleed boxes
+    /// (room is kept only for bleed they have) and by half the gutter to a neighbour. 0 places
+    /// the pages without bleed.
     pub bleed: f64,
     pub scale: Scale,
     pub marks: Marks,
@@ -170,6 +171,10 @@ pub fn layout(pages: &[PageGeometry], common: &Common, job: &Job) -> Result<Impo
     let selected = selected(common, pages.len())?;
     let pages: Vec<PageGeometry> =
         if common.use_trim_box { pages.to_vec() } else { pages.iter().map(|p| PageGeometry { trim: p.visible(), ..*p }).collect() };
+    // Room is kept only for bleed the pages have: asking for 3 mm on pages with none would leave
+    // a white frame round every page.
+    let available = selected.iter().filter_map(|&p| pages.get(p)).map(PageGeometry::bleed_available).fold(0.0f64, f64::max);
+    let common = &Common { bleed: common.bleed.min(available), ..common.clone() };
     let candidates = sheet_candidates(common.sheet, common.orientation, job);
     let mut best: Option<Imposed> = None;
     let mut first_error = None;

@@ -321,6 +321,8 @@ pub struct PageSession {
     pub flash: Option<(usize, [f32; 4], f64)>,
     /// Compare files: differences shaded on this document's pages (page, user-space box, colour).
     pub compare_marks: Vec<(usize, [f32; 4], Color32)>,
+    /// Bleeds: the pages' bleed areas shaded (page, user-space box, colour), while View ▸ Show bleed area is on.
+    pub bleed_marks: Vec<(usize, [f32; 4], Color32)>,
     /// Full screen's transitions, display times, pointer and click turns (see [`presenter`]).
     pub(crate) presenter: presenter::Presenter,
     /// An edit requested by the view (organize toolbar, keys), applied by the app this frame.
@@ -441,6 +443,7 @@ impl PageSession {
             highlight_fields,
             flash: None,
             compare_marks: Vec::new(),
+            bleed_marks: Vec::new(),
             presenter: Default::default(),
             pending_edit: None,
             fill_signature: None,
@@ -1431,9 +1434,10 @@ fn page_body(ui: &mut egui::Ui, body: &PageBody<'_>, callbacks: &mut PageCallbac
     .show_at(ui, body.rect);
     let view_picked = session.picked_image;
     let kept = session.area_pick.filter(|_| !session.box_drag.is_active());
+    // Compare's marks and the bleed shading are painted alike.
+    let shaded: Vec<(usize, [f32; 4], Color32)> = session.compare_marks.iter().chain(&session.bleed_marks).copied().collect();
     for (page, xf, page_tabs) in &tabs {
-        let mut overlays =
-            PageOverlays::new(*page, *xf, cx.doc, page_tabs, &session.compare_marks, &mut session.flash).highlight_fields(session.highlight_fields);
+        let mut overlays = PageOverlays::new(*page, *xf, cx.doc, page_tabs, &shaded, &mut session.flash).highlight_fields(session.highlight_fields);
         if let Some(picked) = view_picked.filter(|p| p.page == *page) {
             overlays = overlays.picked(picked.rect);
         }

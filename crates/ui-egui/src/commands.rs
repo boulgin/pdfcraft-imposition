@@ -448,6 +448,8 @@ impl PdfCraftApp {
             "prepress.convert_colors" => self.open_convert_colours(ctx),
             "prepress.hairlines" => self.open_fix_hairlines(ctx),
             "prepress.impose" => self.open_impose(ctx, None),
+            "page.bleeds" => self.open_bleeds(ctx),
+            "view.bleed" => self.show_bleed = !self.show_bleed,
             "prepress.impose.booklet" => self.open_impose(ctx, Some("booklet")),
             "prepress.impose.nup" => self.open_impose(ctx, Some("nup")),
             "prepress.impose.step" => self.open_impose(ctx, Some("step")),

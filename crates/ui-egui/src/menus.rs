@@ -116,6 +116,7 @@ const FILE: &[&str] = &[
     "file.word_count",
     SEP,
     "print.dialog",
+    "page.bleeds",
     "prepress.impose",
     QUIT,
 ];
@@ -156,6 +157,7 @@ const DISPLAY: &[&str] = &[
     SEP,
     "view.continuous",
     "view.page_gaps",
+    "view.bleed",
     "view.layout.cover",
     SEP,
     "view.fit_width_scrolling",

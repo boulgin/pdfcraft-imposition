@@ -105,7 +105,7 @@ fn tabs(count: usize, current: usize) -> Vec<ParamTab> {
         mm_row("sheet_h", "Height, mm", 450.0, 5080.0).enabled_when("sheet", "custom"),
         choice("orientation", "Orientation", &[("auto", "Best fit"), ("portrait", "Portrait"), ("landscape", "Landscape")], "auto"),
         mm_row("margin", "Unprinted margin, mm", 5.0, 200.0),
-        mm_row("bleed", "Bleed, mm", 3.0, 20.0),
+        Param::new("use_bleed", tl!("Use the pages' bleed"), ParamKind::bool(true)),
     ];
     let pages = vec![
         PageRangeOptions::param("range", tl!("Pages"), count, current, PageRangeChoices::FromTo),
@@ -143,7 +143,9 @@ fn plan(f: &DialogFields, facts: &Facts) -> Result<(Common, Job), String> {
             _ => Orientation::Auto,
         },
         margins: Margins::all(imp::mm(num("margin", 5.0))),
-        bleed: imp::mm(num("bleed", 3.0)),
+        // The bleed comes from the document (File ▸ Bleeds… sets it): all of it shows, up to
+        // the imposition's limit, or none.
+        bleed: if f.bool("use_bleed").unwrap_or(true) { imp::mm(20.0) } else { 0.0 },
         scale: match text("scale", "actual").as_str() {
             "fit" => Scale::Fit,
             "percent" => Scale::Percent(num("percent", 100.0)),
