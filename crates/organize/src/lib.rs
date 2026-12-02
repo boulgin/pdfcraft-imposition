@@ -14,6 +14,7 @@
 use pdfcraft_cos::{Dict, Document, ObjRef, Object, PdfString, XrefEntry};
 
 mod attachments;
+mod bleed_fill;
 mod boxes;
 mod comments;
 mod dedupe;
@@ -29,6 +30,7 @@ pub mod view;
 mod xmp;
 
 pub use attachments::{add_attachment, attachment_keys, delete_attachment, mime_for_name, set_attachment_description};
+pub use bleed_fill::mirror_bleed;
 pub use boxes::{BoxSpec, PageBox, page_boxes, set_page_box};
 pub use comments::import_comments;
 pub use dedupe::dedupe_resources;

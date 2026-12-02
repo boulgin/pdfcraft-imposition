@@ -63,7 +63,7 @@ pub(crate) fn tools() -> Vec<ToolDef> {
         ToolDef {
             name: "doc_set_bleeds",
             title: "Set bleeds",
-            description: "Give pages a bleed area, written as their boxes so imposition and other prepress tools find it: /TrimBox stays the finished page, /BleedBox is the trim plus the bleed, and the crop and media boxes widen to show it (nothing is drawn into the new area). sides all (default), three (all but the fold: odd pages fold on the left for a left-bound book, even pages on the right; fold right swaps them), each (left, top, right, bottom), or remove (the page shows its trim again). apply all, even or odd pages. Sizes in mm unless units says otherwise. One undo step.",
+            description: "Give pages a bleed area, written as their boxes so imposition and other prepress tools find it: /TrimBox stays the finished page, /BleedBox is the trim plus the bleed, and the crop and media boxes widen to show it; mirror (default true) fills the new area with the page's edge mirrored across the trim. sides all (default), three (all but the fold: odd pages fold on the left for a left-bound book, even pages on the right; fold right swaps them), each (left, top, right, bottom), or remove (the page shows its trim again). apply all, even or odd pages. Sizes in mm unless units says otherwise. One undo step.",
             input_schema: json!({ "type": "object", "properties": {
                 "doc": { "type": "integer", "minimum": 1 },
                 "sides": { "type": "string", "enum": ["all", "three", "each", "remove"] },
@@ -71,6 +71,7 @@ pub(crate) fn tools() -> Vec<ToolDef> {
                 "fold": { "type": "string", "enum": ["left", "right"], "description": "sides three: the binding edge (default left)." },
                 "left": len("sides each."), "top": len("sides each."), "right": len("sides each."), "bottom": len("sides each."),
                 "apply": { "type": "string", "enum": ["all", "even", "odd"] },
+                "mirror": { "type": "boolean", "description": "Fill the new bleed with the page's edge mirrored across the trim (default true)." },
                 "units": { "type": "string", "enum": ["mm", "pt", "in"] },
             }, "required": ["doc"], "additionalProperties": false }),
             read_only: false,
@@ -188,7 +189,8 @@ impl Automation {
         };
         let frames = bleeds::frames(self.doc(a)?);
         let pages: Vec<usize> = (0..frames.len()).collect();
-        let edit = bleeds::bleed_edit(&frames, &pages, sides, parity).map_err(bad)?;
+        let mirror = a.opt_bool("mirror")?.unwrap_or(true);
+        let edit = bleeds::bleed_edit(&frames, &pages, sides, parity, mirror).map_err(bad)?;
         self.apply(a, edit)
     }
 

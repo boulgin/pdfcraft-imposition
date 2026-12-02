@@ -4,8 +4,8 @@
 //! again. Sizes are given per side as the page is displayed (after `/Rotate`), in points; pages
 //! with a `/UserUnit` get them converted. One undo step.
 //!
-//! Nothing is drawn into the new area: what the page's content already has past its old edge
-//! shows, the rest stays empty.
+//! The new area shows what the page's content already has past its old edge; asked to, it is
+//! filled with the page's edge mirrored across the trim instead (`Edit::MirrorBleed`).
 
 use crate::{BoxSpec, Document, Edit, PageBox};
 
@@ -130,8 +130,9 @@ pub fn bleed_for(sides: BleedSides, page: usize) -> [f64; 4] {
     }
 }
 
-/// The edit giving `pages` (0-based, before `parity`) their bleed, as one undo step.
-pub fn bleed_edit(frames: &[PageFrame], pages: &[usize], sides: BleedSides, parity: Parity) -> Result<Edit, String> {
+/// The edit giving `pages` (0-based, before `parity`) their bleed, as one undo step; with
+/// `mirror`, the new bleed is filled with each page's edge mirrored across its trim.
+pub fn bleed_edit(frames: &[PageFrame], pages: &[usize], sides: BleedSides, parity: Parity, mirror: bool) -> Result<Edit, String> {
     let check = |v: f64| v.is_finite() && (0.0..=MAX_BLEED).contains(&v);
     let ok = match sides {
         BleedSides::All(v) | BleedSides::ExceptFold(v, _) => check(v),
@@ -183,8 +184,11 @@ pub fn bleed_edit(frames: &[PageFrame], pages: &[usize], sides: BleedSides, pari
     }
     // Media boxes before the rest, whatever order the pages were met in.
     groups.sort_by_key(|(w, ..)| *w != PageBox::Media);
-    let edits: Vec<Edit> =
+    let mut edits: Vec<Edit> =
         groups.into_iter().map(|(which, rect, pages)| Edit::SetPageBox { pages, which, spec: rect.map_or(BoxSpec::Remove, BoxSpec::Rect) }).collect();
+    if mirror && sides != BleedSides::Remove {
+        edits.push(Edit::MirrorBleed { pages: chosen });
+    }
     Ok(Edit::Batch { label: LABEL.into(), edits })
 }
 
@@ -208,7 +212,7 @@ mod tests {
     #[test]
     fn bleed_widens_the_page_around_an_unchanged_trim() {
         let frames = [frame(0)];
-        let edit = bleed_edit(&frames, &[0], BleedSides::All(9.0), Parity::All).unwrap();
+        let edit = bleed_edit(&frames, &[0], BleedSides::All(9.0), Parity::All, false).unwrap();
         let Some(BoxSpec::Rect(b)) = rect_of(&edit, PageBox::Bleed, 0) else { panic!("no bleed box") };
         let Some(BoxSpec::Rect(t)) = rect_of(&edit, PageBox::Trim, 0) else { panic!("no trim box") };
         assert!(b[0] < t[0] && b[1] < t[1] && b[2] > t[2] && b[3] > t[3], "the bleed box surrounds the trim");
@@ -235,7 +239,7 @@ mod tests {
             assert_eq!(to_display(to_user(d, rotation), rotation), d, "{rotation}");
         }
         let frames = [frame(90)];
-        let edit = bleed_edit(&frames, &[0], BleedSides::Each([5.0, 0.0, 0.0, 0.0]), Parity::All).unwrap();
+        let edit = bleed_edit(&frames, &[0], BleedSides::Each([5.0, 0.0, 0.0, 0.0]), Parity::All, false).unwrap();
         let Some(BoxSpec::Rect(b)) = rect_of(&edit, PageBox::Bleed, 0) else { panic!() };
         assert!(b[1] < 0.0 && b[0] == 0.0, "left as shown is the bottom in user space: {b:?}");
     }
@@ -243,11 +247,14 @@ mod tests {
     #[test]
     fn parity_and_remove() {
         let frames = [frame(0), frame(0), frame(0)];
-        let edit = bleed_edit(&frames, &[0, 1, 2], BleedSides::All(9.0), Parity::Even).unwrap();
+        let edit = bleed_edit(&frames, &[0, 1, 2], BleedSides::All(9.0), Parity::Even, false).unwrap();
         assert!(rect_of(&edit, PageBox::Bleed, 1).is_some() && rect_of(&edit, PageBox::Bleed, 0).is_none());
-        let removed = bleed_edit(&frames, &[0], BleedSides::Remove, Parity::All).unwrap();
+        let removed = bleed_edit(&frames, &[0], BleedSides::Remove, Parity::All, false).unwrap();
         assert_eq!(rect_of(&removed, PageBox::Bleed, 0), Some(BoxSpec::Remove));
-        assert!(bleed_edit(&frames, &[0], BleedSides::All(f64::NAN), Parity::All).is_err());
-        assert!(bleed_edit(&frames, &[0], BleedSides::All(9.0), Parity::Even).is_err(), "page 1 is odd: nothing to change");
+        assert!(bleed_edit(&frames, &[0], BleedSides::All(f64::NAN), Parity::All, false).is_err());
+        assert!(bleed_edit(&frames, &[0], BleedSides::All(9.0), Parity::Even, false).is_err(), "page 1 is odd: nothing to change");
+        let mirrored = bleed_edit(&frames, &[0], BleedSides::All(9.0), Parity::All, true).unwrap();
+        let Edit::Batch { edits, .. } = mirrored else { panic!() };
+        assert!(matches!(edits.last(), Some(Edit::MirrorBleed { .. })), "the fill comes after the boxes it fills");
     }
 }

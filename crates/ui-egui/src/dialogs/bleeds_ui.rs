@@ -60,6 +60,8 @@ fn params() -> Vec<Param> {
         mm_row("top", "Top, mm", 3.0).enabled_when("mode", "each"),
         mm_row("right", "Right, mm", 3.0).enabled_when("mode", "each"),
         mm_row("bottom", "Bottom, mm", 3.0).enabled_when("mode", "each"),
+        Param::new("mirror", tl!("Fill the bleed with the page's edge, mirrored"), ParamKind::bool(true))
+            .enabled_when_in("mode", ["all", "three", "each"]),
         Param::new(
             "apply",
             tl!("Apply to"),
@@ -70,19 +72,30 @@ fn params() -> Vec<Param> {
 
 /// The sides and pages the values ask for.
 fn spec(f: &DialogFields) -> (BleedSides, Parity) {
+    spec_and_fill(f).0
+}
+
+/// [`spec`], and whether to fill the bleed with the mirrored edge.
+fn spec_and_fill(f: &DialogFields) -> ((BleedSides, Parity), bool) {
+    ((sides_of(f), parity_of(f)), f.bool("mirror").unwrap_or(true))
+}
+
+fn sides_of(f: &DialogFields) -> BleedSides {
     let size = mm(f.number("size").unwrap_or(3.0).max(0.0));
-    let sides = match f.text("mode").unwrap_or("all") {
+    match f.text("mode").unwrap_or("all") {
         "three" => BleedSides::ExceptFold(size, if f.text("fold") == Some("right") { FoldEdge::Right } else { FoldEdge::Left }),
         "each" => BleedSides::Each(SIDES.map(|k| mm(f.number(k).unwrap_or(3.0).max(0.0)))),
         "remove" => BleedSides::Remove,
         _ => BleedSides::All(size),
-    };
-    let parity = match f.text("apply") {
+    }
+}
+
+fn parity_of(f: &DialogFields) -> Parity {
+    match f.text("apply") {
         Some("even") => Parity::Even,
         Some("odd") => Parity::Odd,
         _ => Parity::All,
-    };
-    (sides, parity)
+    }
 }
 
 /// The preview's fixed size, so the dialog keeps its own.
@@ -161,8 +174,8 @@ impl PdfCraftApp {
         let Some(doc) = self.session.get(id) else { return };
         let frames = bleeds::frames(doc);
         let pages: Vec<usize> = (0..frames.len()).collect();
-        let (sides, parity) = spec(&result.fields);
-        match bleeds::bleed_edit(&frames, &pages, sides, parity) {
+        let ((sides, parity), mirror) = spec_and_fill(&result.fields);
+        match bleeds::bleed_edit(&frames, &pages, sides, parity, mirror) {
             Ok(edit) => {
                 result.remember(ctx);
                 self.apply_edit(ctx, edit);

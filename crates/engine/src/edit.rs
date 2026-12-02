@@ -393,6 +393,11 @@ pub enum Edit {
         pages: Vec<usize>,
         settings: Hairlines,
     },
+    /// Bleeds (fork feature): fill each page's bleed (between its trim and bleed boxes) with its
+    /// picture mirrored across the trim edges.
+    MirrorBleed {
+        pages: Vec<usize>,
+    },
     /// Edit ▸ Attach a file: a document-level attachment (`/Names /EmbeddedFiles`) under
     /// `name`, made unique; `mime` is the embedded file's `/Subtype` when known.
     AddAttachment {
