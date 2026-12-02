@@ -205,6 +205,8 @@ pub const COMMANDS: &[CommandSpec] = &[
     c("file.revert", "Revert", FILE, None, Undo, "rotate_ccw"),
     c("print.dialog", "Print…", FILE, Some(Shortcut::cmd("P")), Printing, "printer"),
     c("page.bleeds", "Bleeds…", FILE, None, Assembly, "square-dashed-mouse-pointer"),
+    c("page.bleeds.inside", "Set the bleed box…", None, None, Assembly, "square-dashed-mouse-pointer"),
+    c("page.bleeds.mirror", "Add mirrored bleed…", None, None, Assembly, "columns-2"),
     c("view.bleed", "Show bleed area", None, None, Document, "square-dashed-mouse-pointer"),
     c("prepress.impose", "Imposition…", FILE, None, Printing, "book-open"),
     c("prepress.impose.booklet", "Impose as a booklet…", None, None, Printing, "book-open"),

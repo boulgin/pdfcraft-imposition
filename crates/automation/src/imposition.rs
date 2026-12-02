@@ -63,15 +63,16 @@ pub(crate) fn tools() -> Vec<ToolDef> {
         ToolDef {
             name: "doc_set_bleeds",
             title: "Set bleeds",
-            description: "Give pages a bleed area, written as their boxes so imposition and other prepress tools find it: /TrimBox stays the finished page, /BleedBox is the trim plus the bleed, and the crop and media boxes widen to show it; mirror (default true) fills the new area with the page's edge mirrored across the trim. sides all (default), three (all but the fold: odd pages fold on the left for a left-bound book, even pages on the right; fold right swaps them), each (left, top, right, bottom), or remove (the page shows its trim again). apply all, even or odd pages. Sizes in mm unless units says otherwise. One undo step.",
+            description: "Bleed as page boxes (/TrimBox the finished page, /BleedBox trim plus bleed), which imposition and other prepress tools read. action inside (default): the page keeps its size and its outer band becomes the bleed, the trim moving in. outside: the page grows round its trim by the bleed; mirror (default true) fills the new band with the page's edge mirrored across the trim. remove: the trim and bleed boxes go, the page keeps its size. crop: the page is cut to its trim. sides all (default), three (all but the fold: odd pages fold on the left for a left-bound book, even pages on the right; fold right swaps them) or each (left, top, right, bottom). apply all, even or odd pages. Sizes in mm unless units says otherwise. One undo step.",
             input_schema: json!({ "type": "object", "properties": {
                 "doc": { "type": "integer", "minimum": 1 },
-                "sides": { "type": "string", "enum": ["all", "three", "each", "remove"] },
+                "action": { "type": "string", "enum": ["inside", "outside", "remove", "crop"] },
+                "sides": { "type": "string", "enum": ["all", "three", "each"] },
                 "size": len("Bleed on each side that gets one (default 3 mm)."),
                 "fold": { "type": "string", "enum": ["left", "right"], "description": "sides three: the binding edge (default left)." },
                 "left": len("sides each."), "top": len("sides each."), "right": len("sides each."), "bottom": len("sides each."),
                 "apply": { "type": "string", "enum": ["all", "even", "odd"] },
-                "mirror": { "type": "boolean", "description": "Fill the new bleed with the page's edge mirrored across the trim (default true)." },
+                "mirror": { "type": "boolean", "description": "action outside: fill the new bleed with the page's edge mirrored across the trim (default true)." },
                 "units": { "type": "string", "enum": ["mm", "pt", "in"] },
             }, "required": ["doc"], "additionalProperties": false }),
             read_only: false,
@@ -170,7 +171,7 @@ fn count(a: &Args, key: &str) -> Result<Option<usize>> {
 impl Automation {
     /// `doc_set_bleeds`.
     pub(crate) fn doc_set_bleeds(&mut self, a: &Args) -> Result<Value> {
-        use pdfcraft_engine::bleeds::{self, BleedSides, FoldEdge, Parity};
+        use pdfcraft_engine::bleeds::{self, BleedAction, BleedSides, FoldEdge, Parity};
         let u = unit(a)?;
         let size = length(a, "size", u)?.unwrap_or(imp::mm(3.0));
         let side = |k: &str| -> Result<f64> { Ok(length(a, k, u)?.unwrap_or(imp::mm(3.0))) };
@@ -178,8 +179,14 @@ impl Automation {
             "all" => BleedSides::All(size),
             "three" => BleedSides::ExceptFold(size, if a.opt_str("fold")? == Some("right") { FoldEdge::Right } else { FoldEdge::Left }),
             "each" => BleedSides::Each([side("left")?, side("bottom")?, side("right")?, side("top")?]),
-            "remove" => BleedSides::Remove,
             s => return Err(bad(format!("unknown sides {s:?}"))),
+        };
+        let action = match a.opt_str("action")?.unwrap_or("inside") {
+            "inside" => BleedAction::Inside(sides),
+            "outside" => BleedAction::Outside(sides, a.opt_bool("mirror")?.unwrap_or(true)),
+            "remove" => BleedAction::Remove,
+            "crop" => BleedAction::CropToTrim,
+            x => return Err(bad(format!("unknown action {x:?}"))),
         };
         let parity = match a.opt_str("apply")?.unwrap_or("all") {
             "all" => Parity::All,
@@ -189,8 +196,7 @@ impl Automation {
         };
         let frames = bleeds::frames(self.doc(a)?);
         let pages: Vec<usize> = (0..frames.len()).collect();
-        let mirror = a.opt_bool("mirror")?.unwrap_or(true);
-        let edit = bleeds::bleed_edit(&frames, &pages, sides, parity, mirror).map_err(bad)?;
+        let edit = bleeds::bleed_edit(&frames, &pages, action, parity).map_err(bad)?;
         self.apply(a, edit)
     }
 

@@ -193,7 +193,8 @@ pub static TOOL_GROUPS: &[ToolGroup] = &[
             ToolSection {
                 title: "Prepare",
                 items: &[
-                    item("Bleeds", "square-dashed-mouse-pointer", "page.bleeds", Ready),
+                    item("Set the bleed box", "square-dashed-mouse-pointer", "page.bleeds.inside", Ready),
+                    item("Add mirrored bleed", "columns-2", "page.bleeds.mirror", Ready),
                     item("Show bleed area", "square-dashed-mouse-pointer", "view.bleed", Ready),
                 ],
             },

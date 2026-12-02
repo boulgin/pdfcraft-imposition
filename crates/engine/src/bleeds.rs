@@ -1,11 +1,10 @@
-//! Bleeds (fork feature): give pages a bleed area around their finished size, written as page
-//! boxes so any PDF reader and prepress tool sees it — `/TrimBox` the finished page, `/BleedBox`
-//! the trim plus the bleed, and the crop and media boxes widened to show it. Remove takes it away
-//! again. Sizes are given per side as the page is displayed (after `/Rotate`), in points; pages
-//! with a `/UserUnit` get them converted. One undo step.
-//!
-//! The new area shows what the page's content already has past its old edge; asked to, it is
-//! filled with the page's edge mirrored across the trim instead (`Edit::MirrorBleed`).
+//! Bleeds (fork feature): give pages a bleed area, written as page boxes so any PDF reader and
+//! prepress tool sees it — `/TrimBox` the finished page, `/BleedBox` the trim plus the bleed.
+//! Inside marks a band of the page as it is (the trim moves in, the page keeps its size);
+//! Outside grows the page round its trim, the new band optionally filled with the page's edge
+//! mirrored. Remove drops the boxes; Crop to trim cuts the bleed off. Sizes are given per side
+//! as the page is displayed (after `/Rotate`), in points; pages with a `/UserUnit` get them
+//! converted. One undo step.
 
 use crate::{BoxSpec, Document, Edit, PageBox};
 
@@ -33,8 +32,21 @@ pub enum BleedSides {
     ExceptFold(f64, FoldEdge),
     /// A size per side as displayed: left, bottom, right, top.
     Each([f64; 4]),
-    /// Take the bleed away: the page shows its trim again.
+}
+
+/// What Bleeds does to the pages.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum BleedAction {
+    /// The page keeps its size: its outer band becomes the bleed and the trim box moves in by it
+    /// (a layout made with its bleed already on the page).
+    Inside(BleedSides),
+    /// The page grows by the bleed round its finished size; `mirror` fills the new band with the
+    /// page's edge reflected across the trim.
+    Outside(BleedSides, bool),
+    /// The trim and bleed boxes go; the page keeps its size.
     Remove,
+    /// The page is cut to its trim box: the bleed no longer shows.
+    CropToTrim,
 }
 
 /// Which pages, by their numbers counted from 1.
@@ -126,18 +138,19 @@ pub fn bleed_for(sides: BleedSides, page: usize) -> [f64; 4] {
             if fold_on_left { [0.0, v, v, v] } else { [v, v, 0.0, v] }
         }
         BleedSides::Each(v) => v,
-        BleedSides::Remove => [0.0; 4],
     }
 }
 
-/// The edit giving `pages` (0-based, before `parity`) their bleed, as one undo step; with
-/// `mirror`, the new bleed is filled with each page's edge mirrored across its trim.
-pub fn bleed_edit(frames: &[PageFrame], pages: &[usize], sides: BleedSides, parity: Parity, mirror: bool) -> Result<Edit, String> {
+/// The edit doing `action` to `pages` (0-based, before `parity`), as one undo step.
+pub fn bleed_edit(frames: &[PageFrame], pages: &[usize], action: BleedAction, parity: Parity) -> Result<Edit, String> {
     let check = |v: f64| v.is_finite() && (0.0..=MAX_BLEED).contains(&v);
-    let ok = match sides {
+    let sides_ok = |sides: BleedSides| match sides {
         BleedSides::All(v) | BleedSides::ExceptFold(v, _) => check(v),
         BleedSides::Each(v) => v.iter().all(|x| check(*x)),
-        BleedSides::Remove => true,
+    };
+    let ok = match action {
+        BleedAction::Inside(s) | BleedAction::Outside(s, _) => sides_ok(s),
+        BleedAction::Remove | BleedAction::CropToTrim => true,
     };
     if !ok {
         return Err("bleed must be 0 to 50 mm".into());
@@ -161,32 +174,47 @@ pub fn bleed_edit(frames: &[PageFrame], pages: &[usize], sides: BleedSides, pari
     };
     for &p in &chosen {
         let Some(f) = frames.get(p) else { return Err(format!("page {} is not in the document", p + 1)) };
-        let trim = f.trim();
-        let amounts = bleed_for(sides, p);
-        if sides == BleedSides::Remove || amounts.iter().all(|v| *v <= 0.0) {
-            // Back to the finished page: it shows its trim, and the boxes that only repeated it go.
-            add(PageBox::Crop, Some(trim), p);
-            add(PageBox::Bleed, None, p);
-            add(PageBox::Trim, None, p);
-            continue;
+        let (crop, trim) = (f.boxes[1], f.trim());
+        let user = |sides: BleedSides| to_user(bleed_for(sides, p).map(|v| v / f.user_unit.max(1.0)), f.rotation);
+        match action {
+            BleedAction::Remove => {
+                add(PageBox::Bleed, None, p);
+                add(PageBox::Trim, None, p);
+            }
+            BleedAction::CropToTrim => {
+                add(PageBox::Crop, Some(trim), p);
+                add(PageBox::Bleed, None, p);
+                add(PageBox::Trim, None, p);
+            }
+            BleedAction::Inside(sides) => {
+                let u = user(sides);
+                let inner = [crop[0] + u[0], crop[1] + u[1], crop[2] - u[2], crop[3] - u[3]];
+                if inner[2] - inner[0] < 1.0 || inner[3] - inner[1] < 1.0 {
+                    return Err(format!("the bleed is larger than page {}", p + 1));
+                }
+                add(PageBox::Trim, Some(inner), p);
+                add(PageBox::Bleed, Some(crop), p);
+            }
+            BleedAction::Outside(sides, _) => {
+                let u = user(sides);
+                let bleed = [trim[0] - u[0], trim[1] - u[1], trim[2] + u[2], trim[3] + u[3]];
+                let media = f.boxes[0];
+                let wider = [media[0].min(bleed[0]), media[1].min(bleed[1]), media[2].max(bleed[2]), media[3].max(bleed[3])];
+                // The media box first: the others are clipped to it as they are set.
+                if wider != media {
+                    add(PageBox::Media, Some(wider), p);
+                }
+                add(PageBox::Crop, Some(bleed), p);
+                add(PageBox::Bleed, Some(bleed), p);
+                add(PageBox::Trim, Some(trim), p);
+            }
         }
-        let u = to_user(amounts.map(|v| v / f.user_unit.max(1.0)), f.rotation);
-        let bleed = [trim[0] - u[0], trim[1] - u[1], trim[2] + u[2], trim[3] + u[3]];
-        let media = f.boxes[0];
-        let wider = [media[0].min(bleed[0]), media[1].min(bleed[1]), media[2].max(bleed[2]), media[3].max(bleed[3])];
-        // The media box first: the others are clipped to it as they are set.
-        if wider != media {
-            add(PageBox::Media, Some(wider), p);
-        }
-        add(PageBox::Crop, Some(bleed), p);
-        add(PageBox::Bleed, Some(bleed), p);
-        add(PageBox::Trim, Some(trim), p);
     }
     // Media boxes before the rest, whatever order the pages were met in.
     groups.sort_by_key(|(w, ..)| *w != PageBox::Media);
     let mut edits: Vec<Edit> =
         groups.into_iter().map(|(which, rect, pages)| Edit::SetPageBox { pages, which, spec: rect.map_or(BoxSpec::Remove, BoxSpec::Rect) }).collect();
-    if mirror && sides != BleedSides::Remove {
+    if let BleedAction::Outside(_, true) = action {
         edits.push(Edit::MirrorBleed { pages: chosen });
     }
     Ok(Edit::Batch { label: LABEL.into(), edits })
@@ -210,14 +238,31 @@ mod tests {
     }
 
     #[test]
-    fn bleed_widens_the_page_around_an_unchanged_trim() {
+    fn outside_widens_the_page_around_an_unchanged_trim() {
         let frames = [frame(0)];
-        let edit = bleed_edit(&frames, &[0], BleedSides::All(9.0), Parity::All, false).unwrap();
+        let edit = bleed_edit(&frames, &[0], BleedAction::Outside(BleedSides::All(9.0), false), Parity::All).unwrap();
         let Some(BoxSpec::Rect(b)) = rect_of(&edit, PageBox::Bleed, 0) else { panic!("no bleed box") };
         let Some(BoxSpec::Rect(t)) = rect_of(&edit, PageBox::Trim, 0) else { panic!("no trim box") };
         assert!(b[0] < t[0] && b[1] < t[1] && b[2] > t[2] && b[3] > t[3], "the bleed box surrounds the trim");
         assert_eq!(t, frames[0].trim(), "the finished size stays");
         assert!(rect_of(&edit, PageBox::Media, 0).is_some(), "the media box grows to hold it");
+        let mirrored = bleed_edit(&frames, &[0], BleedAction::Outside(BleedSides::All(9.0), true), Parity::All).unwrap();
+        let Edit::Batch { edits, .. } = mirrored else { panic!() };
+        assert!(matches!(edits.last(), Some(Edit::MirrorBleed { .. })), "the fill comes after the boxes it fills");
+    }
+
+    #[test]
+    fn inside_keeps_the_page_and_moves_the_trim_in() {
+        let frames = [frame(0)];
+        let edit = bleed_edit(&frames, &[0], BleedAction::Inside(BleedSides::All(9.0)), Parity::All).unwrap();
+        let Some(BoxSpec::Rect(b)) = rect_of(&edit, PageBox::Bleed, 0) else { panic!("no bleed box") };
+        let Some(BoxSpec::Rect(t)) = rect_of(&edit, PageBox::Trim, 0) else { panic!("no trim box") };
+        assert_eq!(b, frames[0].boxes[1], "the bleed is the page as it is");
+        assert!(t[0] > b[0] && t[2] < b[2] && t[1] > b[1] && t[3] < b[3], "the trim lies inside it");
+        assert!(rect_of(&edit, PageBox::Media, 0).is_none() && rect_of(&edit, PageBox::Crop, 0).is_none(), "the page keeps its size");
+        assert!(bleed_edit(&frames, &[0], BleedAction::Inside(BleedSides::All(50.0 * 72.0 / 25.4)), Parity::All).is_ok());
+        let tiny = [PageFrame { boxes: [[0.0, 0.0, 50.0, 50.0]; 5], rotation: 0, user_unit: 1.0 }];
+        assert!(bleed_edit(&tiny, &[0], BleedAction::Inside(BleedSides::All(30.0)), Parity::All).is_err(), "more bleed than page");
     }
 
     #[test]
@@ -239,22 +284,22 @@ mod tests {
             assert_eq!(to_display(to_user(d, rotation), rotation), d, "{rotation}");
         }
         let frames = [frame(90)];
-        let edit = bleed_edit(&frames, &[0], BleedSides::Each([5.0, 0.0, 0.0, 0.0]), Parity::All, false).unwrap();
+        let edit = bleed_edit(&frames, &[0], BleedAction::Outside(BleedSides::Each([5.0, 0.0, 0.0, 0.0]), false), Parity::All).unwrap();
         let Some(BoxSpec::Rect(b)) = rect_of(&edit, PageBox::Bleed, 0) else { panic!() };
         assert!(b[1] < 0.0 && b[0] == 0.0, "left as shown is the bottom in user space: {b:?}");
     }
 
     #[test]
-    fn parity_and_remove() {
+    fn parity_remove_and_crop() {
         let frames = [frame(0), frame(0), frame(0)];
-        let edit = bleed_edit(&frames, &[0, 1, 2], BleedSides::All(9.0), Parity::Even, false).unwrap();
+        let edit = bleed_edit(&frames, &[0, 1, 2], BleedAction::Outside(BleedSides::All(9.0), false), Parity::Even).unwrap();
         assert!(rect_of(&edit, PageBox::Bleed, 1).is_some() && rect_of(&edit, PageBox::Bleed, 0).is_none());
-        let removed = bleed_edit(&frames, &[0], BleedSides::Remove, Parity::All, false).unwrap();
+        let removed = bleed_edit(&frames, &[0], BleedAction::Remove, Parity::All).unwrap();
         assert_eq!(rect_of(&removed, PageBox::Bleed, 0), Some(BoxSpec::Remove));
-        assert!(bleed_edit(&frames, &[0], BleedSides::All(f64::NAN), Parity::All, false).is_err());
-        assert!(bleed_edit(&frames, &[0], BleedSides::All(9.0), Parity::Even, false).is_err(), "page 1 is odd: nothing to change");
-        let mirrored = bleed_edit(&frames, &[0], BleedSides::All(9.0), Parity::All, true).unwrap();
-        let Edit::Batch { edits, .. } = mirrored else { panic!() };
-        assert!(matches!(edits.last(), Some(Edit::MirrorBleed { .. })), "the fill comes after the boxes it fills");
+        assert!(rect_of(&removed, PageBox::Crop, 0).is_none(), "removing the boxes keeps the page's size");
+        let cut = bleed_edit(&frames, &[0], BleedAction::CropToTrim, Parity::All).unwrap();
+        assert_eq!(rect_of(&cut, PageBox::Crop, 0), Some(BoxSpec::Rect(frames[0].trim())));
+        assert!(bleed_edit(&frames, &[0], BleedAction::Outside(BleedSides::All(f64::NAN), false), Parity::All).is_err());
+        assert!(bleed_edit(&frames, &[0], BleedAction::Remove, Parity::Even).is_err(), "page 1 is odd: nothing to change");
     }
 }

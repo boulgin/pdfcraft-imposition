@@ -129,7 +129,16 @@ fn margins_of(f: &DialogFields) -> [f64; 4] {
 
 /// Draws the media box and the new box inside it, to scale. The media box is in user space and the
 /// margins in physical points, so they are drawn divided by the page's `/UserUnit`, `page_unit`.
-fn paint_preview(cx: &craft::ui::primitives::ContentPainterCx<'_>, rect: Rect, media: [f64; 4], margins: [f64; 4], page_unit: f64) {
+/// The size the box will have, `unit` as the margins are typed: width × height and the unit.
+fn result_size(media: [f64; 4], margins: [f64; 4], page_unit: f64, unit: Unit) -> String {
+    let w = (media[2] - media[0]) * page_unit - margins[0] - margins[2];
+    let h = (media[3] - media[1]) * page_unit - margins[1] - margins[3];
+    let k = unit.per_point();
+    let decimals = if matches!(unit, Unit::Points | Unit::Millimetres) { 1 } else { 2 };
+    format!("{:.*} × {:.*} {}", decimals, w.max(0.0) * k, decimals, h.max(0.0) * k, unit.label())
+}
+
+fn paint_preview(cx: &craft::ui::primitives::ContentPainterCx<'_>, rect: Rect, media: [f64; 4], margins: [f64; 4], page_unit: f64, unit: Unit) {
     let (w, h) = ((media[2] - media[0]).max(1.0), (media[3] - media[1]).max(1.0));
     let s = (rect.width() / w as f32).min(rect.height() / h as f32);
     let page = Rect::from_center_size(rect.center(), vec2(w as f32 * s, h as f32 * s));
@@ -150,6 +159,13 @@ fn paint_preview(cx: &craft::ui::primitives::ContentPainterCx<'_>, rect: Rect, m
             Stroke::new(cx.stroke_width(StrokeWidth::Medium), egui::Color32::from_rgb(38, 115, 230)),
             egui::StrokeKind::Middle,
         );
+        // The size the page will have, written in the new box: ink on paper, whatever the theme.
+        let size = result_size(media, margins, page_unit, unit);
+        let font = egui::FontId::proportional((inner.height().min(inner.width()) * 0.12).clamp(9.0, 15.0));
+        let galley = cx.painter.layout_no_wrap(size, font, egui::Color32::from_rgb(20, 70, 160));
+        let at = inner.center() - galley.size() / 2.0;
+        cx.painter.rect_filled(egui::Rect::from_min_size(at, galley.size()).expand(2.0), CornerRadius::same(2), egui::Color32::from_white_alpha(220));
+        cx.painter.galley(at, galley, egui::Color32::from_rgb(20, 70, 160));
     }
 }
 
@@ -187,7 +203,8 @@ fn params(count: usize, current: usize, media: Option<[f64; 4]>, page_unit: f64)
         rows.push(
             Param::custom("preview", "", move |ui, fields, _| {
                 let margins = margins_of(fields);
-                Picture::painter(label.clone(), aspect, move |cx, rect| paint_preview(cx, rect, media, margins, page_unit))
+                let unit = Unit::ALL.iter().copied().find(|u| Some(unit_id(*u)) == fields.text("unit")).unwrap_or(Unit::Inches);
+                Picture::painter(label.clone(), aspect, move |cx, rect| paint_preview(cx, rect, media, margins, page_unit, unit))
                     .extent(PictureSize::Sample(ThumbSize::Large))
                     .show(ui)
             })
@@ -260,6 +277,15 @@ impl PdfCraftApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_preview_names_the_size_the_page_will_have() {
+        let media = [0.0, 0.0, 595.0, 842.0];
+        let full = result_size(media, [0.0; 4], 1.0, Unit::Millimetres);
+        let cut = result_size(media, [28.35, 0.0, 28.35, 0.0], 1.0, Unit::Millimetres);
+        assert!(full.starts_with("209.9") && full.ends_with(Unit::Millimetres.label()), "{full}");
+        assert!(cut.starts_with("189.9"), "10 mm off each side: {cut}");
+    }
 
     #[test]
     fn zero_margins_remove_the_box_except_for_the_media_box() {

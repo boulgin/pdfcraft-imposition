@@ -6659,10 +6659,10 @@ fn imposition_through_tools() {
     assert!(large["per_side"].as_u64() > small["per_side"].as_u64(), "a larger sheet holds more");
 
     // Bleed set in the document is what imposition shows: three sides, then taken away again.
-    ok(&mut a, "doc_set_bleeds", json!({ "doc": doc, "sides": "three", "size": 3 }));
+    ok(&mut a, "doc_set_bleeds", json!({ "doc": doc, "action": "outside", "sides": "three", "size": 3 }));
     let bled =
         ok(&mut a, "doc_impose_booklet", json!({ "doc": doc, "path": "bled.pdf", "sheet": "A3", "scale": "fit", "margin": 0, "marks": ["none"] }));
-    ok(&mut a, "doc_set_bleeds", json!({ "doc": doc, "sides": "remove" }));
+    ok(&mut a, "doc_set_bleeds", json!({ "doc": doc, "action": "crop" }));
     let plain =
         ok(&mut a, "doc_impose_booklet", json!({ "doc": doc, "path": "plain.pdf", "sheet": "A3", "scale": "fit", "margin": 0, "marks": ["none"] }));
     assert!(bled["scale_percent"].as_f64() < plain["scale_percent"].as_f64(), "room for the bleed only while the pages have it");

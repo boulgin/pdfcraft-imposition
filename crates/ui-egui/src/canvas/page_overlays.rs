@@ -475,6 +475,8 @@ pub(crate) struct PageOverlays<'a> {
     doc: &'a Document,
     tabs: &'a [SignTab],
     compare: &'a [(usize, [f32; 4], Color32)],
+    /// Bleeds: the bands of the pages' bleed, shaded edge to edge (no outline, no overlap).
+    bleed: &'a [(usize, [f32; 4], Color32)],
     flash: &'a mut Option<(usize, [f32; 4], f64)>,
     /// Acrobat's "Highlight existing fields".
     #[prop]
@@ -499,7 +501,25 @@ impl<'a> PageOverlays<'a> {
         compare: &'a [(usize, [f32; 4], Color32)],
         flash: &'a mut Option<(usize, [f32; 4], f64)>,
     ) -> Self {
-        PageOverlays { common: Common::new(), page, xf, doc, tabs, compare, flash, highlight_fields: false, kept_area: None, picked: None }
+        PageOverlays {
+            common: Common::new(),
+            page,
+            xf,
+            doc,
+            tabs,
+            compare,
+            bleed: &[],
+            flash,
+            highlight_fields: false,
+            kept_area: None,
+            picked: None,
+        }
+    }
+
+    /// The bleed bands to shade (fork feature: View ▸ Show bleed area).
+    pub(crate) fn bleed(mut self, bands: &'a [(usize, [f32; 4], Color32)]) -> Self {
+        self.bleed = bands;
+        self
     }
 }
 
@@ -550,6 +570,7 @@ impl Component for PageOverlays<'_> {
             self.paint_field_highlights(&draw, style);
         }
         self.paint_compare_marks(&draw, style);
+        self.paint_bleed(&draw);
         self.paint_flash(&draw, cx);
         if let Some(rect) = self.picked {
             let rect = self.xf.user_rect_f64(&self.doc.info, self.page, rect);
@@ -606,6 +627,20 @@ impl PageOverlays<'_> {
                 };
                 draw.faded(48.0 / 255.0, |draw| draw.fill(&shape, style.field_fill));
                 draw.stroke(&outline, width, edge);
+            }
+        }
+    }
+
+    /// The bleed bands on this page, exactly as they lie: unlike compare's marks they are not
+    /// grown, so neighbouring bands meet without overlapping and no darker edge shows.
+    fn paint_bleed(&self, draw: &Draw<'_>) {
+        for (page, rect, color) in self.bleed {
+            if *page != self.page {
+                continue;
+            }
+            let rect = self.xf.user_rect(&self.doc.info, self.page, *rect);
+            if rect.is_finite() {
+                draw.faded(COMPARE_SHARE, |draw| draw.data_fill(&PaintShape::Rect(rect, CornerRadius::ZERO), DataColor::new(*color)));
             }
         }
     }
