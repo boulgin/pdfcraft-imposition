@@ -323,6 +323,8 @@ pub struct PageSession {
     pub compare_marks: Vec<(usize, [f32; 4], Color32)>,
     /// Bleeds: the pages' bleed areas shaded (page, user-space box, colour), while View ▸ Show bleed area is on.
     pub bleed_marks: Vec<(usize, [f32; 4], Color32)>,
+    /// Set Page Boxes: the new box on each page it will change, outlined dashed while the dialog is open.
+    pub crop_guides: Vec<(usize, [f32; 4])>,
     /// Full screen's transitions, display times, pointer and click turns (see [`presenter`]).
     pub(crate) presenter: presenter::Presenter,
     /// An edit requested by the view (organize toolbar, keys), applied by the app this frame.
@@ -444,6 +446,7 @@ impl PageSession {
             flash: None,
             compare_marks: Vec::new(),
             bleed_marks: Vec::new(),
+            crop_guides: Vec::new(),
             presenter: Default::default(),
             pending_edit: None,
             fill_signature: None,
@@ -1437,6 +1440,7 @@ fn page_body(ui: &mut egui::Ui, body: &PageBody<'_>, callbacks: &mut PageCallbac
     for (page, xf, page_tabs) in &tabs {
         let mut overlays = PageOverlays::new(*page, *xf, cx.doc, page_tabs, &session.compare_marks, &mut session.flash)
             .bleed(&session.bleed_marks)
+            .guides(&session.crop_guides)
             .highlight_fields(session.highlight_fields);
         if let Some(picked) = view_picked.filter(|p| p.page == *page) {
             overlays = overlays.picked(picked.rect);

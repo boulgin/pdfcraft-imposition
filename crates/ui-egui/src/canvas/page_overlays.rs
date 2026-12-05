@@ -477,6 +477,8 @@ pub(crate) struct PageOverlays<'a> {
     compare: &'a [(usize, [f32; 4], Color32)],
     /// Bleeds: the bands of the pages' bleed, shaded edge to edge (no outline, no overlap).
     bleed: &'a [(usize, [f32; 4], Color32)],
+    /// Set Page Boxes: the box being set on each page it changes, outlined dashed (user space).
+    guides: &'a [(usize, [f32; 4])],
     flash: &'a mut Option<(usize, [f32; 4], f64)>,
     /// Acrobat's "Highlight existing fields".
     #[prop]
@@ -509,11 +511,18 @@ impl<'a> PageOverlays<'a> {
             tabs,
             compare,
             bleed: &[],
+            guides: &[],
             flash,
             highlight_fields: false,
             kept_area: None,
             picked: None,
         }
+    }
+
+    /// The boxes to outline dashed (fork feature: where Set Page Boxes will cut).
+    pub(crate) fn guides(mut self, guides: &'a [(usize, [f32; 4])]) -> Self {
+        self.guides = guides;
+        self
     }
 
     /// The bleed bands to shade (fork feature: View ▸ Show bleed area).
@@ -571,6 +580,7 @@ impl Component for PageOverlays<'_> {
         }
         self.paint_compare_marks(&draw, style);
         self.paint_bleed(&draw);
+        self.paint_guides(&draw);
         self.paint_flash(&draw, cx);
         if let Some(rect) = self.picked {
             let rect = self.xf.user_rect_f64(&self.doc.info, self.page, rect);
@@ -628,6 +638,22 @@ impl PageOverlays<'_> {
                 draw.faded(48.0 / 255.0, |draw| draw.fill(&shape, style.field_fill));
                 draw.stroke(&outline, width, edge);
             }
+        }
+    }
+
+    /// The dashed outline of the box Set Page Boxes is about to set on this page: red, which
+    /// reads on paper whatever the theme.
+    fn paint_guides(&self, draw: &Draw<'_>) {
+        for (page, rect) in self.guides {
+            if *page != self.page {
+                continue;
+            }
+            let r = self.xf.user_rect(&self.doc.info, self.page, *rect);
+            if !r.is_finite() {
+                continue;
+            }
+            let path = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()];
+            draw.dashed(&path, draw.dashes(), StrokeWidth::Medium, DataColor::new(Color32::from_rgb(220, 30, 30)));
         }
     }
 

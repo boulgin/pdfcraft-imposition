@@ -129,6 +129,20 @@ fn margins_of(f: &DialogFields) -> [f64; 4] {
 
 /// Draws the media box and the new box inside it, to scale. The media box is in user space and the
 /// margins in physical points, so they are drawn divided by the page's `/UserUnit`, `page_unit`.
+/// The unit the dialog's rows are typed in.
+fn unit_of(f: &DialogFields) -> Unit {
+    Unit::ALL.iter().copied().find(|u| Some(unit_id(*u)) == f.text("unit")).unwrap_or(Unit::Inches)
+}
+
+/// Moves margin `key` to the next whole unit down (`dir` −1, not below 0) or up (+1), in the
+/// dialog's units: 3.951 mm goes to 3 or to 4.
+fn step_margin(f: &mut DialogFields, key: &str, dir: f64) {
+    let per = unit_of(f).per_point();
+    let v = f.number(key).unwrap_or(0.0).max(0.0) * per;
+    let next = if dir > 0.0 { (v + 1e-6).floor() + 1.0 } else { ((v - 1e-6).ceil() - 1.0).max(0.0) };
+    f.set(key, next / per);
+}
+
 /// The size the box will have, `unit` as the margins are typed: width × height and the unit.
 fn result_size(media: [f64; 4], margins: [f64; 4], page_unit: f64, unit: Unit) -> String {
     let w = (media[2] - media[0]) * page_unit - margins[0] - margins[2];
@@ -181,6 +195,20 @@ fn params(count: usize, current: usize, media: Option<[f64; 4]>, page_unit: f64)
     ];
     for (label, key) in [(tl!("Top"), "top"), (tl!("Bottom"), "bottom"), (tl!("Left"), "left"), (tl!("Right"), "right")] {
         rows.push(Param::number_in_units(key, label, 0.0, 1.0, 3, "unit", units.clone()).bounds(Some(0.0), Some(10_000.0)));
+        // − and + beside the field: to the next whole unit down or up (fork feature).
+        for (sign, dir) in [("−", -1.0), ("+", 1.0)] {
+            rows.push(
+                Param::custom(format!("{key}{sign}"), "", move |ui, fields, _| {
+                    let out = Button::new(sign).show(ui);
+                    if out.clicked() {
+                        step_margin(fields, key, dir);
+                    }
+                    out.response.clone()
+                })
+                .beside_previous()
+                .companions([key]),
+            );
+        }
     }
     rows.push(
         Param::custom("zero", "", |ui, fields, _| {
@@ -203,7 +231,7 @@ fn params(count: usize, current: usize, media: Option<[f64; 4]>, page_unit: f64)
         rows.push(
             Param::custom("preview", "", move |ui, fields, _| {
                 let margins = margins_of(fields);
-                let unit = Unit::ALL.iter().copied().find(|u| Some(unit_id(*u)) == fields.text("unit")).unwrap_or(Unit::Inches);
+                let unit = unit_of(fields);
                 Picture::painter(label.clone(), aspect, move |cx, rect| paint_preview(cx, rect, media, margins, page_unit, unit))
                     .extent(PictureSize::Sample(ThumbSize::Large))
                     .show(ui)
@@ -248,6 +276,38 @@ impl PdfCraftApp {
         crate::dialogs::host::open(self, dialog);
     }
 
+    /// While the dialog is open, outlines the new box with a dashed line on every page it will
+    /// change (fork feature), so the cut shows on the document itself.
+    pub(crate) fn crop_guide_pass(&mut self) {
+        let Some((i, id)) = self.active_ids() else { return };
+        let fields = self.dialogs.get_by_id::<HostedParamDialog>(dialog_id(KEY)).map(|d| d.fields().clone());
+        let guides = match (fields, self.session.get(id)) {
+            (Some(f), Some(doc)) => {
+                let boxes = doc.page_boxes();
+                let units = doc.page_user_units();
+                let current = self.views.get(i).map_or(0, |v| v.current());
+                let range = PageRangeOptions::value(&f, "range").unwrap_or_default();
+                let margins = margins_of(&f);
+                range
+                    .pages(boxes.len(), current, &[])
+                    .into_iter()
+                    .take(5_000)
+                    .filter_map(|p| {
+                        let m = boxes.get(p)?[0];
+                        let u = units.get(p).copied().filter(|u| *u > 0.0).unwrap_or(1.0);
+                        let [l, b, r, t] = margins.map(|v| v / u);
+                        let rect = [m[0] + l, m[1] + b, m[2] - r, m[3] - t];
+                        (rect[2] > rect[0] && rect[3] > rect[1]).then_some((p, rect.map(|v| v as f32)))
+                    })
+                    .collect()
+            }
+            _ => Vec::new(),
+        };
+        if let Some(v) = self.views.get_mut(i) {
+            v.session.crop_guides = guides;
+        }
+    }
+
     /// Sets the boxes when the dialog was answered with OK.
     pub(crate) fn page_boxes_pass(&mut self, ctx: &egui::Context) {
         let Some(answer) = self.dialogs.take_by_id::<HostedParamDialog>(dialog_id(KEY)) else { return };
@@ -285,6 +345,22 @@ mod tests {
         let cut = result_size(media, [28.35, 0.0, 28.35, 0.0], 1.0, Unit::Millimetres);
         assert!(full.starts_with("209.9") && full.ends_with(Unit::Millimetres.label()), "{full}");
         assert!(cut.starts_with("189.9"), "10 mm off each side: {cut}");
+    }
+
+    #[test]
+    fn plus_and_minus_go_to_the_next_whole_unit() {
+        let mut f = DialogFields::new();
+        f.set("unit", "mm");
+        f.set("bottom", 3.951 / Unit::Millimetres.per_point());
+        step_margin(&mut f, "bottom", 1.0);
+        let mm = |f: &DialogFields| f.number("bottom").unwrap_or(-1.0) * Unit::Millimetres.per_point();
+        assert!((mm(&f) - 4.0).abs() < 1e-9, "3.951 up is 4: {}", mm(&f));
+        step_margin(&mut f, "bottom", -1.0);
+        step_margin(&mut f, "bottom", -1.0);
+        assert!((mm(&f) - 2.0).abs() < 1e-9, "4 down twice is 2");
+        f.set("bottom", 0.0);
+        step_margin(&mut f, "bottom", -1.0);
+        assert_eq!(f.number("bottom"), Some(0.0), "never below zero");
     }
 
     #[test]

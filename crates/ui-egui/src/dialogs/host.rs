@@ -67,6 +67,7 @@ fn results(app: &mut PdfCraftApp, ctx: &egui::Context) {
     app.impose_pass(ctx);
     app.bleeds_pass(ctx);
     app.bleed_marks_pass();
+    app.crop_guide_pass();
     app.page_boxes_pass(ctx);
     app.protect_pass(ctx);
     app.pdfa_pass(ctx);
