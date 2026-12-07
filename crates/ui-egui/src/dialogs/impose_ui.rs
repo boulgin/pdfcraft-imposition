@@ -104,7 +104,7 @@ fn tabs(count: usize, current: usize) -> Vec<ParamTab> {
         mm_row("sheet_w", "Width, mm", 320.0, 5080.0).enabled_when("sheet", "custom"),
         mm_row("sheet_h", "Height, mm", 450.0, 5080.0).enabled_when("sheet", "custom"),
         choice("orientation", "Orientation", &[("auto", "Best fit"), ("portrait", "Portrait"), ("landscape", "Landscape")], "auto"),
-        mm_row("margin", "Unprinted margin, mm", 5.0, 200.0),
+        mm_row("margin", "Unprinted margin, mm", 0.0, 200.0),
         Param::new("use_bleed", tl!("Use the pages' bleed"), ParamKind::bool(true)),
     ];
     let pages = vec![
@@ -112,8 +112,8 @@ fn tabs(count: usize, current: usize) -> Vec<ParamTab> {
         choice("scale", "Size", &[("actual", "Actual size (100%)"), ("percent", "Percentage"), ("fit", "Fit to the sheet")], "actual"),
         Param::number("percent", tl!("Percentage"), 100.0, 1.0, 1).bounds(Some(1.0), Some(1000.0)).enabled_when("scale", "percent"),
         Param::new("trim", tl!("Place pages by their trim box"), ParamKind::bool(true)),
-        Param::new("crop", tl!("Crop marks"), ParamKind::bool(true)),
-        Param::new("fold", tl!("Fold marks"), ParamKind::bool(true)).enabled_when("mode", "booklet"),
+        Param::new("crop", tl!("Crop marks"), ParamKind::bool(false)),
+        Param::new("fold", tl!("Fold marks"), ParamKind::bool(false)).enabled_when("mode", "booklet"),
     ];
     vec![ParamTab::new(tl!("Layout"), layout), ParamTab::new(tl!("Press sheet"), sheet), ParamTab::new(tl!("Pages and marks"), pages)]
 }
@@ -133,7 +133,7 @@ fn plan(f: &DialogFields, facts: &Facts) -> Result<(Common, Job), String> {
         "custom" => (imp::mm(num("sheet_w", 320.0)), imp::mm(num("sheet_h", 450.0))),
         name => imp::sheet_size(name).map_err(|e| e.to_string())?,
     };
-    let marks = Marks { crop: f.bool("crop").unwrap_or(true), fold: f.bool("fold").unwrap_or(true), ..Marks::default() };
+    let marks = Marks { crop: f.bool("crop").unwrap_or(false), fold: f.bool("fold").unwrap_or(false), ..Marks::default() };
     let common = Common {
         pages,
         sheet,
@@ -142,7 +142,7 @@ fn plan(f: &DialogFields, facts: &Facts) -> Result<(Common, Job), String> {
             "landscape" => Orientation::Landscape,
             _ => Orientation::Auto,
         },
-        margins: Margins::all(imp::mm(num("margin", 5.0))),
+        margins: Margins::all(imp::mm(num("margin", 0.0))),
         // The bleed comes from the document (File ▸ Bleeds… sets it): all of it shows, up to
         // the imposition's limit, or none.
         bleed: if f.bool("use_bleed").unwrap_or(true) { imp::mm(20.0) } else { 0.0 },
@@ -314,7 +314,9 @@ impl PdfCraftApp {
             let mut dialog = ParamDialog::new(KEY, tl!("Imposition"), Vec::<Param>::new())
                 .tabs(tabs(count, facts.current))
                 .values(Bind::bound(fields))
-                .remember(SaveKey::new("pdfcraft.impose"))
+                // v2: the defaults became edge to edge (no margin, no marks); values remembered
+                // under the old key would keep the 5 mm margin.
+                .remember(SaveKey::new("pdfcraft.impose.v2"))
                 .closable(true)
                 .ok_label(Label::from(tl!("Impose")))
                 .ok_enabled(laid.is_ok())
