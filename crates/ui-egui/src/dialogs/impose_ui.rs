@@ -112,6 +112,7 @@ fn tabs(count: usize, current: usize) -> Vec<ParamTab> {
         choice("scale", "Size", &[("actual", "Actual size (100%)"), ("percent", "Percentage"), ("fit", "Fit to the sheet")], "actual"),
         Param::number("percent", tl!("Percentage"), 100.0, 1.0, 1).bounds(Some(1.0), Some(1000.0)).enabled_when("scale", "percent"),
         Param::new("trim", tl!("Place pages by their trim box"), ParamKind::bool(true)),
+        Param::new("fit_pages", tl!("Scale pages to a common size"), ParamKind::bool(false)),
         Param::new("crop", tl!("Crop marks"), ParamKind::bool(false)),
         Param::new("fold", tl!("Fold marks"), ParamKind::bool(false)).enabled_when("mode", "booklet"),
     ];
@@ -153,6 +154,7 @@ fn plan(f: &DialogFields, facts: &Facts) -> Result<(Common, Job), String> {
         },
         marks,
         use_trim_box: f.bool("trim").unwrap_or(true),
+        fit_pages: f.bool("fit_pages").unwrap_or(false),
         content: Content::Document,
     };
     let rotate = |key: &str, default: &str| match text(key, default).as_str() {
@@ -231,8 +233,8 @@ fn summary(imposed: &Imposed) -> String {
 
 /// The preview's size in points of the screen: fixed, so the dialog keeps its size.
 const PREVIEW: egui::Vec2 = egui::vec2(440.0, 230.0);
-/// Room under the sheets for their captions and the status lines.
-const STATUS: f32 = 52.0;
+/// Room under the sheets for their captions and the status lines (the summary and a warning).
+const STATUS: f32 = 84.0;
 
 /// Draws the first sheet side and, when there is one, the second, in a fixed area, with what OK
 /// will make (or why it can't) under them.
@@ -243,7 +245,8 @@ fn draw_preview(ui: &mut egui::Ui, laid: &Result<Imposed, String>, geometry: &[P
     let status = match laid {
         Ok(imposed) => {
             draw_sheets(&p, egui::Rect::from_min_size(area.min, PREVIEW), imposed, geometry, weak);
-            summary(imposed)
+            // The summary, then what the user should know (pages of different sizes first).
+            std::iter::once(summary(imposed)).chain(imposed.report.warnings.iter().cloned()).collect::<Vec<_>>().join("\n")
         }
         Err(e) => e.clone(),
     };

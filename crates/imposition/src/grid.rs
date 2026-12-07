@@ -87,6 +87,8 @@ struct Grid {
     origin: (f64, f64),
     quarter: u8,
     scale: f64,
+    /// Every page scaled to fill its cell.
+    fill: bool,
 }
 
 impl Grid {
@@ -110,7 +112,7 @@ impl Grid {
             if col + 1 == self.cols { OPEN } else { cell[2] + self.gap.0 / 2.0 },
             if row == 0 { OPEN } else { cell[3] + self.gap.1 / 2.0 },
         ];
-        Slot { cell, quarter: self.quarter, align: (0.5, 0.5), scale: self.scale, limit }
+        Slot { cell, quarter: self.quarter, align: (0.5, 0.5), scale: self.scale, fill: self.fill, limit }
     }
 }
 
@@ -162,7 +164,7 @@ fn fixed_grid(c: &Common, sheet: (f64, f64), trim: (f64, f64), dims: (usize, usi
     if !(s.is_finite() && s > 0.0) {
         return Err(invalid("the grid doesn't fit on the sheet"));
     }
-    let mut g = Grid { cols, rows, cell: (rw * s, rh * s), gap, origin: (0.0, 0.0), quarter, scale: s };
+    let mut g = Grid { cols, rows, cell: (rw * s, rh * s), gap, origin: (0.0, 0.0), quarter, scale: s, fill: c.fit_pages };
     let (bw, bh) = g.block();
     if bw > aw + 1e-6 || bh > ah + 1e-6 {
         return Err(invalid(format!(

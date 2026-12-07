@@ -109,6 +109,9 @@ pub struct Common {
     pub marks: Marks,
     /// Position pages by their trim box (`true`, the default) or by the whole visible page.
     pub use_trim_box: bool,
+    /// Scale every page to the job's common size (the largest page's), so pages a little smaller
+    /// or larger than the rest fill their place instead of leaving white round them.
+    pub fit_pages: bool,
     /// Which annotations print, as in `pdfcraft-print`.
     pub content: Content,
 }
@@ -124,6 +127,7 @@ impl Default for Common {
             scale: Scale::Actual,
             marks: Marks::default(),
             use_trim_box: true,
+            fit_pages: false,
             content: Content::Document,
         }
     }
@@ -209,6 +213,9 @@ pub fn layout(pages: &[PageGeometry], common: &Common, job: &Job) -> Result<Impo
         return Err(invalid(format!("the imposition would make more than {MAX_SHEETS} sheets")));
     }
     imposed.report.sheets = imposed.sheets.len();
+    if let Some(w) = size_warning(&pages, &selected, common.fit_pages) {
+        imposed.report.warnings.insert(0, w);
+    }
     Ok(imposed)
 }
 
@@ -219,6 +226,43 @@ pub fn impose(doc: &Document, common: &Common, job: &Job) -> Result<(Vec<u8>, Re
     let imposed = layout(&geometry, common, job)?;
     let bytes = pdfcraft_print::write_sheets(doc, &imposed.sheets, common.content)?;
     Ok((bytes, imposed.report))
+}
+
+/// Pages whose finished size differs from the largest by more than this are named (half a
+/// millimetre: export rounding is not a different size).
+const SIZE_TOLERANCE: f64 = 72.0 / 25.4 * 0.5;
+
+/// Names the pages (1-based) smaller than the job's largest, which is the size every place on
+/// the sheet is made for.
+fn size_warning(pages: &[PageGeometry], selected: &[usize], fitted: bool) -> Option<String> {
+    let largest =
+        selected.iter().filter_map(|&p| pages.get(p)).map(PageGeometry::trim_size).fold((0.0f64, 0.0f64), |a, s| (a.0.max(s.0), a.1.max(s.1)));
+    let odd: Vec<usize> = selected
+        .iter()
+        .filter(|&&p| {
+            pages.get(p).is_some_and(|g| {
+                let (w, h) = g.trim_size();
+                largest.0 - w > SIZE_TOLERANCE || largest.1 - h > SIZE_TOLERANCE
+            })
+        })
+        .map(|p| p + 1)
+        .collect();
+    if odd.is_empty() {
+        return None;
+    }
+    let mut names: Vec<String> = odd.iter().take(12).map(usize::to_string).collect();
+    if odd.len() > 12 {
+        names.push(format!("… ({} in all)", odd.len()));
+    }
+    let size = format!("{:.1} × {:.1} mm", to_mm(largest.0), to_mm(largest.1));
+    Some(if fitted {
+        format!("Pages of different sizes: {} were scaled to the common size, {size}", names.join(", "))
+    } else {
+        format!(
+            "Pages of different sizes: {} are smaller than the others ({size}) and get white round them; tick \"Scale pages to a common size\" to fill",
+            names.join(", ")
+        )
+    })
 }
 
 fn check_common(c: &Common) -> Result<(), ImposeError> {

@@ -263,3 +263,18 @@ fn a_fitted_booklet_keeps_its_bleed_in_proportion_and_leaves_no_frame() {
         assert!(all[0] < mm(1.0) && all[1] < mm(1.0) && w - all[2] < mm(1.0) && h - all[3] < mm(1.0), "{all:?}");
     }
 }
+
+#[test]
+fn smaller_pages_are_named_and_can_be_made_to_fill() {
+    let big = PageGeometry::plain((mm(218.5), mm(306.0)));
+    let small = PageGeometry::plain((mm(216.0), mm(303.0)));
+    let c = Common { sheet: sheet_size("A4").unwrap(), margins: Margins::all(0.0), marks: Marks::none(), scale: Scale::Fit, ..Common::default() };
+    let pages = [big, small, big, small];
+    let plain = layout(&pages, &c, &saddle()).unwrap();
+    assert!(plain.report.warnings.first().is_some_and(|w| w.contains("2, 4")), "{:?}", plain.report.warnings);
+    let fitted = layout(&pages, &Common { fit_pages: true, ..c.clone() }, &saddle()).unwrap();
+    let width = |out: &Imposed, page: usize| out.sheets.iter().flat_map(|s| &s.placed).find(|p| p.page == page).map(|p| shown(p)[2] - shown(p)[0]);
+    assert!(width(&plain, 1) < width(&plain, 0), "left alone, a smaller page is smaller on the sheet");
+    assert!((width(&fitted, 1).unwrap() - width(&fitted, 0).unwrap()).abs() < mm(0.1), "fitted, it is the same size");
+    assert!(layout(&[big; 4], &c, &saddle()).unwrap().report.warnings.is_empty(), "same-sized pages: no warning");
+}

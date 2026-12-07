@@ -97,7 +97,8 @@ pub(crate) fn layout(geo: &[PageGeometry], pages: &[usize], c: &Common, sheet: (
     if innermost >= pw / 4.0 {
         return Err(invalid("the creep moves the innermost pages more than a quarter of their width"));
     }
-    let left = Slot { cell: [x0, y0, x0 + pw, y0 + ph], quarter: 0, align: (1.0, 0.5), scale: s, limit: [-OPEN, -OPEN, fold, OPEN] };
+    let left =
+        Slot { cell: [x0, y0, x0 + pw, y0 + ph], quarter: 0, align: (1.0, 0.5), scale: s, fill: c.fit_pages, limit: [-OPEN, -OPEN, fold, OPEN] };
     let right = Slot { cell: [x0 + pw + b.spine_gap, y0, x0 + spread_w, y0 + ph], align: (0.0, 0.5), limit: [fold, -OPEN, OPEN, OPEN], ..left };
 
     let mut report = Report { sheet, slots_per_side: 2, scale: s, signatures: sigs.len(), ..Report::default() };

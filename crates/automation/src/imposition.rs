@@ -29,6 +29,7 @@ fn common_props() -> Map<String, Value> {
         "bleed": len("Bleed shown past each trim edge (default 3 mm), up to the page's bleed box and half a gutter."),
         "scale": { "type": ["number", "string"], "description": "100 (default: the trim size), another percentage, or \"fit\" to fill the sheet." },
         "use_trim_box": { "type": "boolean", "description": "Place pages by their trim box (default true) or by the whole page." },
+        "fit_pages": { "type": "boolean", "description": "Scale every page to the job's common size (the largest page's), so slightly smaller pages fill their place instead of leaving white round them (default false; the result's warnings name such pages)." },
         "marks": { "type": "array", "items": { "type": "string", "enum": ["crop", "fold", "none"] }, "description": "Printer's marks in registration colour (default crop and fold)." },
         "mark_offset": len("Gap from the trim to the marks (default 3 mm; at least the bleed)."),
         "mark_length": len("Length of the marks (default 5 mm)."),
@@ -243,6 +244,9 @@ impl Automation {
         };
         if let Some(t) = a.opt_bool("use_trim_box")? {
             c.use_trim_box = t;
+        }
+        if let Some(t) = a.opt_bool("fit_pages")? {
+            c.fit_pages = t;
         }
         if a.get("marks").is_some() {
             let names = a.strs("marks")?;

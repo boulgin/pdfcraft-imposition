@@ -90,6 +90,9 @@ pub(crate) struct Slot {
     pub align: (f64, f64),
     /// The scale the page is drawn at; a page that would not fit the cell at it is shrunk.
     pub scale: f64,
+    /// Scale the page to cover the cell instead (pages of a job made to one size): the sliver
+    /// a page of a slightly different shape has past the cell is cut at the cell, as at the trim.
+    pub fill: bool,
     /// The visible picture never leaves this (sheet space): half the gutter to a neighbour,
     /// the fold of a spread. [`OPEN`] sides are limited by the bleed alone.
     pub limit: [f64; 4],
@@ -137,9 +140,16 @@ pub(crate) fn place(page: usize, g: &PageGeometry, slot: &Slot, bleed: f64) -> O
     let c = slot.cell;
     let (cw, ch) = (c[2] - c[0], c[3] - c[1]);
     let fit = (cw / rw).min(ch / rh);
+    let cover = (cw / rw).max(ch / rh);
     // A hair of tolerance, so a page exactly the cell's size isn't reported as shrunk.
-    let shrunk = slot.scale > fit * (1.0 + 1e-6);
-    let s = if shrunk { fit } else { slot.scale };
+    let shrunk = !slot.fill && slot.scale > fit * (1.0 + 1e-6);
+    let s = if slot.fill {
+        cover
+    } else if shrunk {
+        fit
+    } else {
+        slot.scale
+    };
     if !(s.is_finite() && s > 0.0) {
         return None;
     }
@@ -154,9 +164,10 @@ pub(crate) fn place(page: usize, g: &PageGeometry, slot: &Slot, bleed: f64) -> O
     };
     // Move the trim's corner to the origin first.
     let matrix = Matrix([a, b, cc, d, e - a * t[0] - cc * t[1], f - b * t[0] - d * t[1]]);
-    let trim = [x, y, x + pw, y + ph];
+    // A covering page's finished area is the cell itself.
+    let trim = if slot.fill { c } else { [x, y, x + pw, y + ph] };
     let bleed = bleed * s;
-    let wanted = [x - bleed, y - bleed, x + pw + bleed, y + ph + bleed];
+    let wanted = [trim[0] - bleed, trim[1] - bleed, trim[2] + bleed, trim[3] + bleed];
     let limited = intersect(wanted, slot.limit)?;
     // What the page has of it: its bleed box, mapped to the sheet.
     let available = matrix.bbox(g.bleed);
