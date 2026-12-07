@@ -148,13 +148,14 @@ fn fixed_grid(c: &Common, sheet: (f64, f64), trim: (f64, f64), dims: (usize, usi
     let (cols, rows) = dims;
     let (ax, ay, aw, ah) = area(c, sheet);
     let (rw, rh) = if quarter % 2 == 1 { (trim.1, trim.0) } else { trim };
-    let reach = c.marks.reach(c.bleed);
+    let room = c.marks.room();
     let s = match c.scale {
         Scale::Actual => 1.0,
         Scale::Percent(p) => p / 100.0,
         Scale::Fit => {
-            let sx = (aw - 2.0 * reach - (cols - 1) as f64 * gap.0) / (cols as f64 * rw);
-            let sy = (ah - 2.0 * reach - (rows - 1) as f64 * gap.1) / (rows as f64 * rh);
+            // The block and its outer bleed, scaled together, fill the sheet less the marks' room.
+            let sx = (aw - 2.0 * room - (cols - 1) as f64 * gap.0) / (cols as f64 * rw + 2.0 * c.bleed);
+            let sy = (ah - 2.0 * room - (rows - 1) as f64 * gap.1) / (rows as f64 * rh + 2.0 * c.bleed);
             sx.min(sy)
         }
     };
@@ -201,7 +202,7 @@ fn side(geo: &[PageGeometry], items: &[(Option<usize>, Slot)], c: &Common, sheet
     let visible: Vec<[f64; 4]> = placed.iter().map(|p| p.visible).collect();
     let trims: Vec<[f64; 4]> = placed.iter().map(|p| p.trim).collect();
     let mut drawn = Drawn::default();
-    crop_marks(&mut drawn, &c.marks, c.bleed, &trims, &visible, sheet);
+    crop_marks(&mut drawn, &c.marks, c.bleed * report.scale, &trims, &visible, sheet);
     if drawn.clipped && !report.warnings.iter().any(|w| w.starts_with("marks")) {
         report.warnings.push("marks run off the sheet: widen the sheet or reduce the margins".into());
     }
@@ -307,7 +308,7 @@ fn auto_grid(c: &Common, sheet: (f64, f64), trim: (f64, f64), sr: &StepRepeat, q
         _ => 1.0,
     };
     let (_, _, aw, ah) = area(c, sheet);
-    let reach = c.marks.reach(c.bleed);
+    let reach = c.marks.reach(c.bleed * s);
     let (rw, rh) = if quarter % 2 == 1 { (trim.1 * s, trim.0 * s) } else { (trim.0 * s, trim.1 * s) };
     let cols = sr.cols.unwrap_or_else(|| fitting(aw - 2.0 * reach, rw, sr.gap.0));
     let rows = sr.rows.unwrap_or_else(|| fitting(ah - 2.0 * reach, rh, sr.gap.1));

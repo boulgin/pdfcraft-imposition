@@ -68,11 +68,12 @@ pub(crate) fn layout(geo: &[PageGeometry], pages: &[usize], c: &Common, sheet: (
     let (w, h) = pages.iter().map(|&p| geo[p].trim_size()).fold((0.0f64, 0.0f64), |a, s| (a.0.max(s.0), a.1.max(s.1)));
     let m = c.margins;
     let (aw, ah) = (sheet.0 - m.left - m.right, sheet.1 - m.bottom - m.top);
-    let reach = c.marks.reach(c.bleed);
+    let room = c.marks.room();
     let s = match c.scale {
         Scale::Actual => 1.0,
         Scale::Percent(p) => p / 100.0,
-        Scale::Fit => ((aw - 2.0 * reach - b.spine_gap) / (2.0 * w)).min((ah - 2.0 * reach) / h),
+        // The spread and its outer bleed, scaled together, fill the sheet less the marks' room.
+        Scale::Fit => ((aw - 2.0 * room - b.spine_gap) / (2.0 * (w + c.bleed))).min((ah - 2.0 * room) / (h + 2.0 * c.bleed)),
     };
     if !(s.is_finite() && s > 0.0) {
         return Err(invalid("the spread doesn't fit on the sheet"));
@@ -135,8 +136,9 @@ fn finish(sheet: (f64, f64), placed: &[Placed], c: &Common, fold: f64, block: [f
     let visible: Vec<[f64; 4]> = placed.iter().map(|p| p.visible).collect();
     // Crop marks go around the spread's outer corners: the fold isn't cut.
     let mut drawn = Drawn::default();
-    crop_marks(&mut drawn, &c.marks, c.bleed, &[block], &visible, sheet);
-    fold_marks(&mut drawn, &c.marks, c.bleed, fold, block, &visible, sheet);
+    let bleed = c.bleed * report.scale;
+    crop_marks(&mut drawn, &c.marks, bleed, &[block], &visible, sheet);
+    fold_marks(&mut drawn, &c.marks, bleed, fold, block, &visible, sheet);
     if drawn.clipped && !report.warnings.iter().any(|w| w.starts_with("marks")) {
         report.warnings.push("marks run off the sheet: widen the sheet or reduce the margins".into());
     }

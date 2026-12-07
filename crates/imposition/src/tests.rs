@@ -245,3 +245,21 @@ fn no_room_is_kept_for_bleed_the_pages_dont_have() {
     assert!((without.report.scale - 1.0).abs() < 1e-6, "pages without bleed fill the sheet: {}", without.report.scale);
     assert!(with.report.scale < without.report.scale, "pages with bleed leave room for it");
 }
+
+#[test]
+fn a_fitted_booklet_keeps_its_bleed_in_proportion_and_leaves_no_frame() {
+    // A4 pages made with 3 mm bleed (216 × 303 mm), as a booklet fitted to an A4 sheet.
+    let page = PageGeometry { size: (mm(216.0), mm(303.0)), trim: [mm(3.0), mm(3.0), mm(213.0), mm(300.0)], bleed: [0.0, 0.0, mm(216.0), mm(303.0)] };
+    let c = Common { sheet: sheet_size("A4").unwrap(), margins: Margins::all(0.0), marks: Marks::none(), scale: Scale::Fit, ..Common::default() };
+    let out = layout(&[page; 4], &c, &saddle()).unwrap();
+    let (w, h) = out.report.sheet;
+    for sheet in &out.sheets {
+        let pics: Vec<[f64; 4]> = sheet.placed.iter().map(shown).collect();
+        let all = pics.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |a, p| [a[0].min(p[0]), a[1].min(p[1]), a[2].max(p[2]), a[3].max(p[3])]);
+        let across = all[0] < EPS && all[2] > w - EPS;
+        let down = all[1] < EPS && all[3] > h - EPS;
+        assert!(across || down, "the picture reaches two opposite edges: {all:?} on {w} × {h}");
+        // What white there is, is the aspect's difference only: under a millimetre a side here.
+        assert!(all[0] < mm(1.0) && all[1] < mm(1.0) && w - all[2] < mm(1.0) && h - all[3] < mm(1.0), "{all:?}");
+    }
+}

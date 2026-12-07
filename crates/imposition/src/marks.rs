@@ -47,9 +47,16 @@ impl Marks {
         self.crop || self.fold
     }
 
-    /// How far past the trim the marks reach.
+    /// How far past the trim the marks and the bleed reach on the sheet, `bleed` being the
+    /// bleed there (already scaled with the page).
     pub(crate) fn reach(&self, bleed: f64) -> f64 {
         if self.any() { self.offset.max(bleed) + self.length } else { bleed }
+    }
+
+    /// The room the marks need past the trim whatever the bleed, for fitting: the bleed itself
+    /// scales with the page and is counted with it.
+    pub(crate) fn room(&self) -> f64 {
+        if self.any() { self.offset + self.length } else { 0.0 }
     }
 }
 

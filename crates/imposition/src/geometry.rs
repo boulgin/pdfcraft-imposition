@@ -125,7 +125,8 @@ pub(crate) struct Placed {
     pub shrunk: bool,
 }
 
-/// Place `g`'s trim box in `slot`, showing up to `bleed` past it.
+/// Place `g`'s trim box in `slot`, showing up to `bleed` past it: page units, so on the sheet it
+/// is scaled with the page and a fitted page keeps its bleed's proportion.
 pub(crate) fn place(page: usize, g: &PageGeometry, slot: &Slot, bleed: f64) -> Option<Placed> {
     let t = g.trim;
     let (w, h) = (t[2] - t[0], t[3] - t[1]);
@@ -154,6 +155,7 @@ pub(crate) fn place(page: usize, g: &PageGeometry, slot: &Slot, bleed: f64) -> O
     // Move the trim's corner to the origin first.
     let matrix = Matrix([a, b, cc, d, e - a * t[0] - cc * t[1], f - b * t[0] - d * t[1]]);
     let trim = [x, y, x + pw, y + ph];
+    let bleed = bleed * s;
     let wanted = [x - bleed, y - bleed, x + pw + bleed, y + ph + bleed];
     let limited = intersect(wanted, slot.limit)?;
     // What the page has of it: its bleed box, mapped to the sheet.
