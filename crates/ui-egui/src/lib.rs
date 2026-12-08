@@ -499,6 +499,8 @@ pub struct PdfCraftApp {
     pub pinned_tools: Vec<String>,
     /// View ▸ Show bleed area: shade the pages' bleed (fork feature).
     pub show_bleed: bool,
+    /// Imposition ▸ Background: the PDF chosen to go behind the pages (name, bytes).
+    pub impose_background: Option<(String, std::sync::Arc<Vec<u8>>)>,
     /// Form script messages waiting for a notice, in the order the scripts showed them, so every
     /// one is seen (#4294).
     pub script_messages: std::collections::VecDeque<pdfcraft_engine::js::Message>,

@@ -6668,6 +6668,12 @@ fn imposition_through_tools() {
     assert!(bled["scale_percent"].as_f64() < plain["scale_percent"].as_f64(), "room for the bleed only while the pages have it");
     assert!(a.call("doc_set_bleeds", &json!({ "doc": doc, "size": 900 })).is_err());
 
+    // Another PDF behind every page, page by page or one page throughout; the document is unchanged.
+    let with_bg = ok(&mut a, "doc_impose_nup", json!({ "doc": doc, "path": "bg.pdf", "background": "six.pdf", "background_page": "each" }));
+    assert_eq!(with_bg["sheets"].as_u64(), Some(2));
+    ok(&mut a, "doc_impose_nup", json!({ "doc": doc, "path": "bg1.pdf", "background": "six.pdf", "background_page": 2 }));
+    assert!(a.call("doc_impose_nup", &json!({ "doc": doc, "path": "x.pdf", "background": "six.pdf", "background_page": 99 })).is_err());
+
     let refused = [
         ("doc_impose_booklet", json!({ "doc": doc, "path": "x.pdf", "sheet": "A6" })),
         ("doc_impose_booklet", json!({ "doc": doc, "path": "x.pdf", "creep": -1 })),

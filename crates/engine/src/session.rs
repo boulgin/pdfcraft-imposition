@@ -21,6 +21,7 @@ use crate::{
 
 mod editing;
 mod files;
+pub use files::ImposeBackground;
 mod save;
 mod view;
 

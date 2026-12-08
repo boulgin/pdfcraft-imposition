@@ -361,6 +361,25 @@ impl Session {
         Ok(pdfcraft_imposition::page_geometry(&cos))
     }
 
+    /// [`Self::impose_pdf`] with `background` behind every page first (fork feature): pages of
+    /// another PDF, put on a printable copy only, so the document itself is not changed.
+    pub fn impose_pdf_with(
+        &self,
+        id: DocId,
+        common: &pdfcraft_imposition::Common,
+        job: &pdfcraft_imposition::Job,
+        background: Option<&ImposeBackground>,
+    ) -> Result<(Vec<u8>, pdfcraft_imposition::Report), EditError> {
+        let Some(bg) = background else { return self.impose_pdf(id, common, job) };
+        let doc = self.get(id).ok_or(EditError::NoDocument)?;
+        if !doc.allows_printing() {
+            return Err(EditError::NotPermitted("printing"));
+        }
+        let mut cos = self.printable_copy(id)?;
+        bg.put_behind(&mut cos)?;
+        pdfcraft_imposition::impose(&cos, common, job).map_err(|e| EditError::Print(e.to_string()))
+    }
+
     /// Prepress imposition of document `id` (see `pdfcraft-imposition`): its pages placed by
     /// their trim boxes on press sheets, as vectors, and the sheets written as a new PDF. Needs
     /// the print permission; a document that allows only low-resolution printing is refused, as
@@ -628,5 +647,48 @@ impl Session {
         let opts = SaveOptions { mod_date: self.now().map(pdfcraft_cos::pdf_date), ..SaveOptions::default() };
         let doc = writable(doc)?;
         write_full(&doc, &opts).map(Arc::new).map_err(|e| EditError::Write(e.to_string()))
+    }
+}
+
+/// Another PDF's pages behind the pages being imposed (fork feature: Imposition ▸ Background).
+#[derive(Clone, Debug)]
+pub struct ImposeBackground {
+    /// The file's name, for messages.
+    pub name: String,
+    pub bytes: std::sync::Arc<Vec<u8>>,
+    /// `Some(n)`: its page `n` (0-based) behind every page. `None`: page by page, its page 1
+    /// behind page 1 and so on, starting again from its first page when it has fewer.
+    pub page: Option<usize>,
+}
+
+impl ImposeBackground {
+    /// Draws the background behind every page of `cos`, each fitted to the page, keeping its
+    /// shape, centred.
+    pub(crate) fn put_behind(&self, cos: &mut pdfcraft_cos::Document) -> Result<(), EditError> {
+        let source = pdfcraft_cos::Document::open(self.bytes.clone()).map_err(|e| EditError::Source(format!("{}: {e}", self.name)))?;
+        let theirs = pdfcraft_model::pages(&source).len();
+        let ours = pdfcraft_model::pages(cos).len();
+        if theirs == 0 {
+            return Err(EditError::Source(format!("{}: no pages", self.name)));
+        }
+        if let Some(p) = self.page.filter(|p| *p >= theirs) {
+            return Err(EditError::Source(format!("{} has no page {} ({theirs} pages)", self.name, p + 1)));
+        }
+        // Which of its pages goes behind which of ours.
+        let mut groups: Vec<(usize, Vec<usize>)> = Vec::new();
+        for page in 0..ours {
+            let k = self.page.unwrap_or(page % theirs);
+            match groups.iter_mut().find(|(g, _)| *g == k) {
+                Some((_, v)) => v.push(page),
+                None => groups.push((k, vec![page])),
+            }
+        }
+        for (k, pages) in groups {
+            let file = crate::MarkFile { name: self.name.clone(), bytes: self.bytes.clone(), page: k };
+            let source = crate::pictures::mark_source(cos, &file)?;
+            let settings = pdfcraft_edit::Background { opacity: 1.0, scale: 1.0, source: Some(source), ..pdfcraft_edit::Background::default() };
+            pdfcraft_edit::add_background(cos, &pages, &settings, false).map_err(|e| EditError::Print(format!("{}: {e}", self.name)))?;
+        }
+        Ok(())
     }
 }

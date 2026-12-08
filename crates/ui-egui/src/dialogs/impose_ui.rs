@@ -12,7 +12,9 @@ use craft::ui::dialog::{DialogResult, dialog_id};
 use craft::ui::patterns::form_dialogs::{DialogFields, FieldValue, HostedParamDialog, Param, ParamDialog, ParamKind, ParamTab};
 use craft::ui::runtime::env::Label;
 use craft::ui::runtime::memory::SaveKey;
+use craft::ui::runtime::requests::PathKind;
 use egui::{Color32, CornerRadius, Stroke, StrokeKind, pos2, vec2};
+use pdfcraft_engine::ImposeBackground;
 use pdfcraft_engine::imposition::{
     self as imp, Binding, Booklet, BookletMethod, Common, Content, Flip, Imposed, Job, Margins, Marks, NUp, Order, Orientation, PageGeometry, Rotate,
     Scale, StepRepeat,
@@ -116,7 +118,20 @@ fn tabs(count: usize, current: usize) -> Vec<ParamTab> {
         Param::new("crop", tl!("Crop marks"), ParamKind::bool(false)),
         Param::new("fold", tl!("Fold marks"), ParamKind::bool(false)).enabled_when("mode", "booklet"),
     ];
-    vec![ParamTab::new(tl!("Layout"), layout), ParamTab::new(tl!("Press sheet"), sheet), ParamTab::new(tl!("Pages and marks"), pages)]
+    let background = vec![
+        choice("bg", "Background", &[("none", "None"), ("same", "One page behind every page"), ("each", "Page by page")], "none"),
+        Param::new("bg.path", tl!("PDF file"), ParamKind::text(""))
+            .browse(PathKind::open_file(&["pdf"]))
+            .hint(tl!("No file chosen"))
+            .enabled_when_in("bg", ["same", "each"]),
+        Param::new("bg.page", tl!("Its page"), ParamKind::int(Some(1), Some(99_999), 1)).enabled_when("bg", "same"),
+    ];
+    vec![
+        ParamTab::new(tl!("Layout"), layout),
+        ParamTab::new(tl!("Press sheet"), sheet),
+        ParamTab::new(tl!("Pages and marks"), pages),
+        ParamTab::new(tl!("Background"), background),
+    ]
 }
 
 /// The job the values describe, or why there is none.
@@ -125,6 +140,9 @@ fn plan(f: &DialogFields, facts: &Facts) -> Result<(Common, Job), String> {
     let num = |key: &str, default: f64| f.number(key).unwrap_or(default);
     let int = |key: &str, default: i64| f.int(key).unwrap_or(default).max(0) as usize;
     let count = facts.geometry.len();
+    if text("bg", "none") != "none" && f.text("bg.path").is_none_or(str::is_empty) {
+        return Err(tl!("Choose the PDF to put behind the pages (Background tab)").to_string());
+    }
     let range = PageRangeOptions::value(f, "range").unwrap_or_default();
     let pages = range.pages(count, facts.current, &[]);
     if pages.is_empty() {
@@ -330,8 +348,11 @@ impl PdfCraftApp {
             }
             dialog
         });
-        // Every document starts on all of its pages; the rest is remembered.
+        // Every document starts on all of its pages; the rest is remembered. The background's
+        // name shows only while its file is still in hand.
         dialog.set_field("range", PageRangeOptions::field_value(&PageRange::default()));
+        let chosen = self.impose_background.as_ref().map(|(name, _)| name.clone()).unwrap_or_default();
+        dialog.set_field("bg.path", FieldValue::Text(chosen));
         if let Some(mode) = mode {
             dialog.set_field("mode", FieldValue::from(mode));
         }
@@ -340,7 +361,21 @@ impl PdfCraftApp {
 
     /// Imposes the active document when the dialog was answered with Impose, and opens the result.
     pub(crate) fn impose_pass(&mut self, ctx: &egui::Context) {
-        let Some(answer) = self.dialogs.take_by_id::<HostedParamDialog>(dialog_id(KEY)) else { return };
+        let dialog = dialog_id(KEY);
+        // Browse on the Background tab: pick the PDF through the host's file service.
+        if self.dialogs.get_mut_by_id::<HostedParamDialog>(dialog).and_then(|d| d.pick_path()).is_some() {
+            let serial = self.dialogs.open_serial(dialog);
+            let pick = craft::host::PickRequest::open("impose-background").filter(tl!("PDF files"), &["pdf"]);
+            let target = self.pick_target(self.active_ids().map(|(_, doc)| doc));
+            self.pick_file(pick, target, move |app: &mut PdfCraftApp, _: &egui::Context, picked| {
+                match app.read_picked(picked).map(|files| files.into_iter().next()) {
+                    Ok(Some((name, bytes))) => app.impose_background_picked(serial, name, bytes),
+                    Ok(None) => {}
+                    Err((name, e)) => app.notify_fmt("Couldn't read {name}: {e}", &[("name", &name), ("e", &e)]),
+                }
+            });
+        }
+        let Some(answer) = self.dialogs.take_by_id::<HostedParamDialog>(dialog) else { return };
         let DialogResult::Ok(result) = answer else { return };
         let Some((i, id)) = self.active_ids() else { return };
         let geometry = match self.session.imposition_pages(id) {
@@ -358,7 +393,16 @@ impl PdfCraftApp {
                 return;
             }
         };
-        match self.session.impose_pdf(id, &common, &job) {
+        let f = &result.fields;
+        let background = match (f.text("bg").unwrap_or("none"), &self.impose_background) {
+            ("none", _) | (_, None) => None,
+            (mode, Some((name, bytes))) => Some(ImposeBackground {
+                name: name.clone(),
+                bytes: Arc::clone(bytes),
+                page: (mode == "same").then(|| f.int("bg.page").unwrap_or(1).max(1) as usize - 1),
+            }),
+        };
+        match self.session.impose_pdf_with(id, &common, &job, background.as_ref()) {
             Ok((bytes, report)) => {
                 result.remember(ctx);
                 let stem = self.session.get(id).map(|d| strip_pdf(&d.name).to_string()).unwrap_or_default();
@@ -369,6 +413,24 @@ impl PdfCraftApp {
                 self.open_created(&format!("{stem} (imposed).pdf"), Arc::new(bytes), &message);
             }
             Err(e) => self.notify_fmt("Couldn't impose: {e}", &[("e", &e.to_string())]),
+        }
+    }
+}
+
+impl PdfCraftApp {
+    /// The PDF Browse chose for the background, if the same dialog is still open.
+    fn impose_background_picked(&mut self, serial: Option<u64>, name: String, bytes: Vec<u8>) {
+        let dialog = dialog_id(KEY);
+        if self.dialogs.open_serial(dialog) != serial {
+            return;
+        }
+        if !bytes.starts_with(b"%PDF") {
+            self.notify_fmt("{name} is not a PDF", &[("name", &name)]);
+            return;
+        }
+        self.impose_background = Some((name.clone(), Arc::new(bytes)));
+        if let Some(d) = self.dialogs.get_mut_by_id::<HostedParamDialog>(dialog) {
+            d.set_field("bg.path", FieldValue::Text(name));
         }
     }
 }

@@ -395,6 +395,7 @@ impl PdfCraftApp {
             pinned: Default::default(),
             pinned_tools: Vec::new(),
             show_bleed: true,
+            impose_background: None,
             script_messages: std::collections::VecDeque::new(),
             script_messages_dropped: 0,
             script_shown: None,

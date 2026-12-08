@@ -29,6 +29,8 @@ fn common_props() -> Map<String, Value> {
         "bleed": len("Bleed shown past each trim edge (default 3 mm), up to the page's bleed box and half a gutter."),
         "scale": { "type": ["number", "string"], "description": "100 (default: the trim size), another percentage, or \"fit\" to fill the sheet." },
         "use_trim_box": { "type": "boolean", "description": "Place pages by their trim box (default true) or by the whole page." },
+        "background": { "type": "string", "description": "A PDF (relative to --root when set) to put behind every page before imposing; the document itself is not changed." },
+        "background_page": { "type": ["integer", "string"], "description": "Which of its pages: a page number (default 1) behind every page, or \"each\" for page by page (its page 1 behind page 1 and so on, repeating)." },
         "fit_pages": { "type": "boolean", "description": "Scale every page to the job's common size (the largest page's), so slightly smaller pages fill their place instead of leaving white round them (default false; the result's warnings name such pages)." },
         "marks": { "type": "array", "items": { "type": "string", "enum": ["crop", "fold", "none"] }, "description": "Printer's marks in registration colour (default crop and fold)." },
         "mark_offset": len("Gap from the trim to the marks (default 3 mm; at least the bleed)."),
@@ -323,7 +325,24 @@ impl Automation {
         let job = Self::imposition_job(name, a, unit(a)?)?;
         let path = self.resolve(a.str("path")?, true)?;
         let id = self.doc(a)?.id;
-        let (bytes, report) = self.session.impose_pdf(id, &common, &job).map_err(failed)?;
+        let background = match a.opt_str("background")? {
+            None => None,
+            Some(p) => {
+                let file = self.resolve(p, false)?;
+                let bytes = crate::read_input(&file)?;
+                let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let page = match a.get("background_page") {
+                    None => Some(0),
+                    Some(Value::String(s)) if s == "each" => None,
+                    Some(v) => match v.as_i64() {
+                        Some(n) if n >= 1 => Some(usize::try_from(n - 1).map_err(|_| Args::wrong("background_page", "a page number or \"each\""))?),
+                        _ => return Err(Args::wrong("background_page", "a page number or \"each\"")),
+                    },
+                };
+                Some(pdfcraft_engine::ImposeBackground { name, bytes: std::sync::Arc::new(bytes), page })
+            }
+        };
+        let (bytes, report) = self.session.impose_pdf_with(id, &common, &job, background.as_ref()).map_err(failed)?;
         write_atomic(&path, &bytes)?;
         Ok(json!({
             "path": path.to_string_lossy(),
