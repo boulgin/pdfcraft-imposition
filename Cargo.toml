@@ -182,6 +182,11 @@ tracked = ["egui", "eframe"]
 unset_env = ["CRAFT_FONTS_DIR", "CRAFT_FONTS_REQUIRED", "CRAFT_I18N_DIR", "CRAFT_I18N_REQUIRED", "PDFCRAFT_REQUIRE_WINRES"]
 
 # BEGIN port-kit framework patch
+# The fork's copy of craft-print: asks the driver for a custom paper size when it lists none
+# that matches (wide-format roll printers), as other PDF programs do.
+[patch."https://github.com/storytold/craft-libs"]
+craft-print = { path = "vendor/craft-print" }
+
 [patch.crates-io]
 krilla = { git = "https://github.com/storytold/craft-libs", rev = "6afe03f5b6de3c288ddcd3dbf0bb0320a2b20ca8" }
 hayro = { git = "https://github.com/storytold/craft-libs", rev = "6afe03f5b6de3c288ddcd3dbf0bb0320a2b20ca8" }

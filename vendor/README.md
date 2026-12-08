@@ -202,3 +202,13 @@ resampled with its mask like any other image. Covered by
 | #5178 | Read OpenType-wrapped CFF programs for embedded simple fonts. | `open_type_cff_simple_font` |
 | #5199 | Preserve gray under nonseparable Color blending in vello_cpu. | `nonseparable_gray` |
 | #5228 | Blend supported isolated DeviceCMYK groups in their ink space. | `raster::tests::isolated_cmyk_groups` |
+
+## craft-print (PdfCraft Imposition fork)
+
+`craft-print/` is storytold/craft-libs `crates/print` at `6afe03f5b6de3c288ddcd3dbf0bb0320a2b20ca8`,
+put in place of the git crate by `[patch."https://github.com/storytold/craft-libs"]` in the
+workspace manifest. The manifest's workspace-inherited fields are written out and its
+dev-dependencies and tests' lints left to craft-libs. One change: on Windows, a sheet whose size is
+not in the driver's paper list is asked for as the driver's custom paper (`psk:CustomMediaSize`)
+when the driver offers it and the size is within its bounds (`ticket::custom_media`,
+`windows::driver_ticket`); the driver's validated ticket is still checked against the sheet.
