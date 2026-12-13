@@ -104,6 +104,7 @@ pub(crate) fn tools() -> Vec<ToolDef> {
                 "order": { "type": "string", "enum": ["rows", "rows-reversed", "columns", "columns-reversed", "cut-stack"] },
                 "gap": gap.clone(),
                 "rotate": rotate.clone(),
+                "duplex": { "type": "string", "enum": ["none", "turn", "tumble"], "description": "Two-sided: pages in pairs (front, back), each back behind its front for the sheet turned side to side (turn) or head to foot (tumble); the order, cut-stack too, places the pairs." },
             }),
         ),
         def(
@@ -303,6 +304,12 @@ impl Automation {
                 },
                 gap: gap(a, u)?,
                 rotate: rotate(a)?,
+                duplex: match a.opt_str("duplex")?.unwrap_or("none") {
+                    "none" => None,
+                    "turn" => Some(Flip::Turn),
+                    "tumble" => Some(Flip::Tumble),
+                    d => return Err(bad(format!("unknown duplex {d:?}"))),
+                },
             }),
             _ => Job::StepRepeat(StepRepeat {
                 cols: count(a, "cols")?,

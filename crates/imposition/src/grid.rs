@@ -54,11 +54,15 @@ pub struct NUp {
     /// Gutter between columns and between rows, in points.
     pub gap: (f64, f64),
     pub rotate: Rotate,
+    /// Pages in pairs, front and back (1 and 2, 3 and 4…): each sheet is printed both sides, the
+    /// order (cut and stack too) placing the pairs, and each back laid out behind its front for
+    /// the sheet turned over this way. `None`: one-sided.
+    pub duplex: Option<Flip>,
 }
 
 impl Default for NUp {
     fn default() -> Self {
-        NUp { cols: 2, rows: 2, order: Order::Rows, gap: (0.0, 0.0), rotate: Rotate::None }
+        NUp { cols: 2, rows: 2, order: Order::Rows, gap: (0.0, 0.0), rotate: Rotate::None, duplex: None }
     }
 }
 
@@ -244,15 +248,24 @@ pub(crate) fn nup(geo: &[PageGeometry], pages: &[usize], c: &Common, sheet: (f64
         (None, None) => return Err(invalid("the grid doesn't fit on the sheet")),
     };
     let per = n.cols * n.rows;
-    let count = pages.len().div_ceil(per);
+    // What fills a cell: a page, or with two sides a pair (front, back).
+    let items: Vec<(usize, Option<usize>)> = match n.duplex {
+        None => pages.iter().map(|&p| (p, None)).collect(),
+        Some(_) => pages.chunks(2).map(|pair| (pair[0], pair.get(1).copied())).collect(),
+    };
+    let count = items.len().div_ceil(per);
     if count > crate::MAX_SHEETS {
         return Err(invalid("too many sheets"));
     }
     let mut report = Report { sheet, slots_per_side: per, scale: g.scale, rotated: g.quarter % 2 == 1, ..Report::default() };
-    let mut sheets = Vec::with_capacity(count);
+    if n.duplex.is_some() && pages.len() % 2 == 1 {
+        report.warnings.push("an odd number of pages: the last front has a blank back".into());
+    }
+    let mut sheets = Vec::with_capacity(count * if n.duplex.is_some() { 2 } else { 1 });
     let mut shrunk = false;
     for s in 0..count {
-        let items: Vec<(Option<usize>, Slot)> = (0..per)
+        // Cell k of sheet s: which item, and where.
+        let cells: Vec<(Option<(usize, Option<usize>)>, Slot)> = (0..per)
             .map(|k| {
                 let index = if n.order == Order::CutStack { k * count + s } else { s * per + k };
                 let (col, row) = match n.order {
@@ -261,12 +274,21 @@ pub(crate) fn nup(geo: &[PageGeometry], pages: &[usize], c: &Common, sheet: (f64
                     Order::Columns => (k / n.rows, k % n.rows),
                     Order::ColumnsReversed => (n.cols - 1 - k / n.rows, k % n.rows),
                 };
-                (pages.get(index).copied(), g.slot(col, row))
+                (items.get(index).copied(), g.slot(col, row))
             })
             .collect();
-        let (sheet, sh) = side(geo, &items, c, sheet, &mut report);
+        let front: Vec<(Option<usize>, Slot)> = cells.iter().map(|(item, slot)| (item.map(|i| i.0), *slot)).collect();
+        let (side_sheet, sh) = side(geo, &front, c, sheet, &mut report);
         shrunk |= sh;
-        sheets.push(sheet);
+        sheets.push(side_sheet);
+        if let Some(flip) = n.duplex {
+            // Each back behind its own front once the sheet is turned over.
+            let back: Vec<(Option<usize>, Slot)> =
+                cells.iter().map(|(item, slot)| (item.and_then(|i| i.1), slot.mirrored(sheet, flip == Flip::Tumble))).collect();
+            let (side_sheet, sh) = side(geo, &back, c, sheet, &mut report);
+            shrunk |= sh;
+            sheets.push(side_sheet);
+        }
     }
     if shrunk {
         report.warnings.push("some pages are larger than the grid's cells and were shrunk to fit".into());

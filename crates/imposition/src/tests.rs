@@ -278,3 +278,46 @@ fn smaller_pages_are_named_and_can_be_made_to_fill() {
     assert!((width(&fitted, 1).unwrap() - width(&fitted, 0).unwrap()).abs() < mm(0.1), "fitted, it is the same size");
     assert!(layout(&[big; 4], &c, &saddle()).unwrap().report.warnings.is_empty(), "same-sized pages: no warning");
 }
+
+#[test]
+fn two_sided_n_up_puts_each_back_behind_its_front() {
+    // Eight pages, 2 × 2, work and turn: fronts 1 3 5 7, backs 4 2 / 8 6 (each row mirrored).
+    let geo = pages(8, PageGeometry::plain((mm(90.0), mm(50.0))));
+    let job = Job::NUp(NUp { duplex: Some(Flip::Turn), ..NUp::default() });
+    let out = layout(&geo, &common(), &job).unwrap();
+    assert_eq!(out.sheets.len(), 2, "one sheet, both sides");
+    let rows = |sheet: &Sheet| {
+        let mut cells: Vec<(f64, f64, usize)> = sheet.placed.iter().map(|p| (-shown(p)[3], shown(p)[0], p.page + 1)).collect();
+        cells.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        cells.iter().map(|c| c.2).collect::<Vec<_>>()
+    };
+    assert_eq!(rows(&out.sheets[0]), [1, 3, 5, 7]);
+    assert_eq!(rows(&out.sheets[1]), [4, 2, 8, 6]);
+    // Each back lies exactly behind its front when the sheet turns over side to side.
+    let w = out.report.sheet.0;
+    for f in &out.sheets[0].placed {
+        let r = shown(f);
+        let behind = out.sheets[1].placed.iter().find(|b| b.page == f.page + 1).map(shown).unwrap();
+        assert!((behind[0] - (w - r[2])).abs() < EPS && (behind[1] - r[1]).abs() < EPS);
+    }
+}
+
+#[test]
+fn two_sided_cut_and_stack_keeps_pairs_in_order_through_the_stack() {
+    // Twelve pages = six pairs, 2 × 1 per side, cut and stack: three sheets; cell 1 runs pairs
+    // 1, 2, 3 (pages 1/2, 3/4, 5/6), cell 2 pairs 4, 5, 6.
+    let geo = pages(12, PageGeometry::plain((mm(90.0), mm(50.0))));
+    let job = Job::NUp(NUp { cols: 2, rows: 1, order: Order::CutStack, duplex: Some(Flip::Turn), ..NUp::default() });
+    let out = layout(&geo, &common(), &job).unwrap();
+    assert_eq!(out.sheets.len(), 6);
+    for s in 0..3 {
+        let front = &out.sheets[2 * s];
+        let back = &out.sheets[2 * s + 1];
+        let mut f: Vec<usize> = front.placed.iter().map(|p| p.page).collect();
+        f.sort_unstable();
+        assert_eq!(f, [2 * s, 2 * (s + 3)], "sheet {s} fronts");
+        let mut b: Vec<usize> = back.placed.iter().map(|p| p.page).collect();
+        b.sort_unstable();
+        assert_eq!(b, [2 * s + 1, 2 * (s + 3) + 1], "sheet {s} backs");
+    }
+}

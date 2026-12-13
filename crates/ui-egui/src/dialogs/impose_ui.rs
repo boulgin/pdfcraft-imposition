@@ -88,6 +88,13 @@ fn tabs(count: usize, current: usize) -> Vec<ParamTab> {
         .visible_when("mode", "nup"),
         mm_row("gap", "Gutter, mm", 0.0, 100.0).visible_when("mode", "nup"),
         choice("rotate", "Rotate pages", ROTATIONS, "none").visible_when("mode", "nup"),
+        choice(
+            "nup_duplex",
+            "Sides",
+            &[("none", "One-sided"), ("turn", "Two-sided, pages in pairs, work and turn"), ("tumble", "Two-sided, pages in pairs, work and tumble")],
+            "none",
+        )
+        .visible_when("mode", "nup"),
         // Step and repeat: five rows.
         count_row("step_cols", "Columns (0 fits as many as possible)", 0, 0).visible_when("mode", "step"),
         count_row("step_rows", "Rows (0 fits as many as possible)", 0, 0).visible_when("mode", "step"),
@@ -195,6 +202,11 @@ fn plan(f: &DialogFields, facts: &Facts) -> Result<(Common, Job), String> {
             },
             gap: (imp::mm(num("gap", 0.0)), imp::mm(num("gap", 0.0))),
             rotate: rotate("rotate", "none"),
+            duplex: match text("nup_duplex", "none").as_str() {
+                "turn" => Some(Flip::Turn),
+                "tumble" => Some(Flip::Tumble),
+                _ => None,
+            },
         }),
         "step" => {
             let auto = |n: usize| (n > 0).then_some(n);
