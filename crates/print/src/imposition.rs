@@ -435,6 +435,9 @@ fn registration() -> Object {
 
 fn write_pages(src: &Document, pages: &[pdfcraft_model::Page], sheets: &[Sheet], content: Content) -> Result<Vec<u8>, PrintError> {
     let mut doc = src.clone();
+    // Shadings coloured by PostScript calculator functions print white through Windows' PDF
+    // renderer: the copy gets sampled functions of the same colours (fork).
+    crate::calculator::sample_calculator_functions(&mut doc);
     // One form per source page used (a page may appear on several sheets: posters).
     let mut forms: std::collections::HashMap<usize, ObjRef> = std::collections::HashMap::new();
     let mut promoted = std::collections::HashMap::new();

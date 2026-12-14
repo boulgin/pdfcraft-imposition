@@ -30,6 +30,7 @@ mod tests;
 pub use range::{Subset, position, select_listed, select_pages};
 
 mod error;
+mod calculator;
 mod imposition;
 mod settings;
 mod sheets;
