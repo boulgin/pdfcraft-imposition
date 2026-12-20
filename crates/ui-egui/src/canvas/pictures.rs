@@ -151,7 +151,12 @@ impl<'a> DocPages<'a> {
     fn revision_of(&self, page: usize, request: &ThumbRequest, print: Option<bool>) -> Revision {
         let generation = self.revisions.map_or((0, 0), |r| r.of(page));
         let region = request.region.map(|r| [r.min.x.to_bits(), r.min.y.to_bits(), r.max.x.to_bits(), r.max.y.to_bits()]);
-        Revision::of(&(generation, request.side, region, self.rotation, print))
+        // Which bytes the picture is of: every edit replaces the document's display bytes and every
+        // document has its own, so a store shared by documents (print preview, Organize pages,
+        // the pages panel, which keep no page revisions) never hands back another document's
+        // page or a page from before it was turned (fork fix).
+        let bytes = (Arc::as_ptr(&self.bytes) as usize, self.bytes.len());
+        Revision::of(&(bytes, generation, request.side, region, self.rotation, print))
     }
 
     /// The job making `page` at `request`; `print` is `Some(grayscale)` for a print preview.
