@@ -190,7 +190,9 @@ craft-print = { path = "vendor/craft-print" }
 [patch.crates-io]
 krilla = { git = "https://github.com/storytold/craft-libs", rev = "6afe03f5b6de3c288ddcd3dbf0bb0320a2b20ca8" }
 hayro = { git = "https://github.com/storytold/craft-libs", rev = "6afe03f5b6de3c288ddcd3dbf0bb0320a2b20ca8" }
-hayro-interpret = { git = "https://github.com/storytold/craft-libs", rev = "6afe03f5b6de3c288ddcd3dbf0bb0320a2b20ca8" }
+# The fork's copy of hayro-interpret (craft-libs vendor/hayro-interpret at 6afe03f): a form whose
+# /Resources names the dictionary it is listed in keeps its fonts (see src/x_object.rs).
+hayro-interpret = { path = "vendor/hayro-interpret" }
 hayro-syntax = { git = "https://github.com/storytold/craft-libs", rev = "6afe03f5b6de3c288ddcd3dbf0bb0320a2b20ca8" }
 hayro-jbig2 = { git = "https://github.com/storytold/craft-libs", rev = "6afe03f5b6de3c288ddcd3dbf0bb0320a2b20ca8" }
 hayro-cmap = { git = "https://github.com/storytold/craft-libs", rev = "6afe03f5b6de3c288ddcd3dbf0bb0320a2b20ca8" }

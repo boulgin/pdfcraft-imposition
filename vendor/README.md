@@ -212,3 +212,14 @@ dev-dependencies and tests' lints left to craft-libs. One change: on Windows, a 
 not in the driver's paper list is asked for as the driver's custom paper (`psk:CustomMediaSize`)
 when the driver offers it and the size is within its bounds (`ticket::custom_media`,
 `windows::driver_ticket`); the driver's validated ticket is still checked against the sheet.
+
+## hayro-interpret (PdfCraft Imposition fork)
+
+A copy of storytold/craft-libs `vendor/hayro-interpret` at `6afe03f`, put in place of the git
+crate through `[patch.crates-io]` in the workspace manifest. One change, marked
+`PdfCraft Imposition fork` in `src/x_object.rs` (`own_resources`) and `src/pattern.rs`: a form
+or tiling pattern whose `/Resources` reference reads as nothing inherits the enclosing
+resources instead of drawing with none. LibreOffice writes one resource dictionary for a page
+and every form on it, each form naming it again; the reader refuses that reference as a cycle,
+so the forms' text fell back to Helvetica code by code. Covered by
+`crates/render/tests/it/shared_form_resources.rs`.
