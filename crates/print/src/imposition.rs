@@ -247,8 +247,10 @@ pub(crate) fn page_form(
         decoded_contents(doc, &page.dict, &mut DecodeBudget::page())
             .ok_or_else(|| PrintError::Invalid(format!("page {} has more content than can be printed", index + 1)))?
     };
-    // Pattern fills painted where Windows printing reads their matrix as the page's does (fork).
-    if let Some(rebased) = crate::pattern_space::rebase(doc, &res, &body) {
+    // Pattern fills drawn out, as Windows printing doesn't place patterns as the file does (fork).
+    let drawn_out = crate::pattern_space::rebase(doc, &mut res, &body);
+    let patterns_drawn_out = drawn_out.is_some();
+    if let Some(rebased) = drawn_out {
         body = rebased;
     }
     // Wrap the page content so a state it leaves behind can't affect the annotations.
@@ -365,7 +367,7 @@ pub(crate) fn page_form(
     // rather than a deep copy per printed page. An appearance in a layer (#5005) adds its
     // membership to the copy's Properties, so a page with one is never shared.
     let resources = match page.dict.get(b"Resources") {
-        Some(r) if k == 0 && properties.is_none() && doc.resolve(r).as_dict().is_some() => r.clone(),
+        Some(r) if k == 0 && properties.is_none() && !patterns_drawn_out && doc.resolve(r).as_dict().is_some() => r.clone(),
         _ => {
             if !xobjects.is_empty() {
                 res.set(b"XObject".to_vec(), Object::Dict(xobjects));
@@ -442,8 +444,8 @@ fn write_pages(src: &Document, pages: &[pdfcraft_model::Page], sheets: &[Sheet],
     // Shadings coloured by PostScript calculator functions print white through Windows' PDF
     // renderer: the copy gets sampled functions of the same colours (fork).
     crate::calculator::sample_calculator_functions(&mut doc);
-    // Pattern fills under a transformation printed scaled through the same renderer: they are
-    // redrawn at the space their matrix is read from (fork, see `pattern_space`).
+    // Pattern fills printed misplaced through the same renderer: forms get them drawn out (fork,
+    // see `pattern_space`); page_form does the pages.
     crate::pattern_space::rebase_forms(&mut doc);
     // One form per source page used (a page may appear on several sheets: posters).
     let mut forms: std::collections::HashMap<usize, ObjRef> = std::collections::HashMap::new();
