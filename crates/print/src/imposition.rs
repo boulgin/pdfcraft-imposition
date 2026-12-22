@@ -247,6 +247,10 @@ pub(crate) fn page_form(
         decoded_contents(doc, &page.dict, &mut DecodeBudget::page())
             .ok_or_else(|| PrintError::Invalid(format!("page {} has more content than can be printed", index + 1)))?
     };
+    // Pattern fills painted where Windows printing reads their matrix as the page's does (fork).
+    if let Some(rebased) = crate::pattern_space::rebase(doc, &res, &body) {
+        body = rebased;
+    }
     // Wrap the page content so a state it leaves behind can't affect the annotations.
     if !body.is_empty() {
         let mut wrapped = b"q\n".to_vec();
@@ -438,6 +442,9 @@ fn write_pages(src: &Document, pages: &[pdfcraft_model::Page], sheets: &[Sheet],
     // Shadings coloured by PostScript calculator functions print white through Windows' PDF
     // renderer: the copy gets sampled functions of the same colours (fork).
     crate::calculator::sample_calculator_functions(&mut doc);
+    // Pattern fills under a transformation printed scaled through the same renderer: they are
+    // redrawn at the space their matrix is read from (fork, see `pattern_space`).
+    crate::pattern_space::rebase_forms(&mut doc);
     // One form per source page used (a page may appear on several sheets: posters).
     let mut forms: std::collections::HashMap<usize, ObjRef> = std::collections::HashMap::new();
     let mut promoted = std::collections::HashMap::new();
