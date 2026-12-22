@@ -164,7 +164,6 @@ pub struct TilingPattern<'a> {
     cache_key: u128,
     /// PdfCraft patch (78): see [`Self::instance`].
     instance: u64,
-    ctx_bbox: Rect,
     /// The bbox of the tiling pattern.
     pub bbox: Rect,
     /// The step in the x direction.
@@ -238,7 +237,6 @@ impl<'a> TilingPattern<'a> {
             .unwrap_or_default();
 
         let state = ctx.get().clone();
-        let ctx_bbox = ctx.bbox();
 
         let fill_cs = state
             .graphics_state
@@ -270,7 +268,6 @@ impl<'a> TilingPattern<'a> {
             x_step,
             y_step,
             matrix,
-            ctx_bbox,
             is_color,
             stream,
             stroke_paint,
@@ -301,8 +298,11 @@ impl<'a> TilingPattern<'a> {
 
         let mut context = Context::new_with(
             state.ctm,
-            // TODO: bbox?
-            (initial_transform * self.ctx_bbox.to_path(0.1)).bounding_box(),
+            // PdfCraft Imposition fork: the cell's own area, its /BBox where the cell is drawn.
+            // The caller's area (the page's pixels) under the cell's transform shrank with the
+            // pattern's scale: a `sh` filling a WeasyPrint background cell at 0.75 painted only
+            // 0.75 × the view scale of it, the top left corner of the page in a print preview.
+            (initial_transform * self.bbox.to_path(0.1)).bounding_box(),
             &self.cache,
             self.xref,
             self.settings.clone(),

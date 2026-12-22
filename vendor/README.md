@@ -223,3 +223,9 @@ resources instead of drawing with none. LibreOffice writes one resource dictiona
 and every form on it, each form naming it again; the reader refuses that reference as a cycle,
 so the forms' text fell back to Helvetica code by code. Covered by
 `crates/render/tests/it/shared_form_resources.rs`.
+
+A second change, in `src/pattern.rs`: a tiling pattern's cell is interpreted with its own
+`/BBox` as the area to paint, not the caller's area under the cell's transform (upstream
+`TODO: bbox?`). A shading painted with `sh` in a scaled-down cell filled only part of it, so a
+WeasyPrint page background showed in the top left corner at small view scales. Covered by
+`crates/render/tests/it/tiling_cell_area.rs`.
