@@ -226,7 +226,13 @@ fn driver_ticket(device: &PrinterDevice, job: &Job, sheet: (f64, f64), landscape
     // No paper of the sheet's size in the driver's list: a driver that takes custom paper (wide
     // format, rolls) is asked for exactly the sheet, as other PDF programs do (fork). The
     // validated ticket is still checked against the sheet below.
-    let custom = match (media, job.scaling, ticket::micrometres(sheet.0), ticket::micrometres(sheet.1)) {
+    //
+    // The paper is asked for upright, short side first, as the driver lists its own papers: a
+    // landscape sheet is that paper turned by the ticket's orientation. A 1000 × 700 mm sheet
+    // was asked for as paper 1000 mm wide, which a 914 mm roll printer refuses, though it takes
+    // 700 mm paper 1000 mm long.
+    let upright = (sheet.0.min(sheet.1), sheet.0.max(sheet.1));
+    let custom = match (media, job.scaling, ticket::micrometres(upright.0), ticket::micrometres(upright.1)) {
         (None, Scaling::Exact, Some(w), Some(h)) => match ticket::custom_media(capabilities_xml) {
             Some(c) if c.takes(w, h) => Some((w, h)),
             Some(c) => {
